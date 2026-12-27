@@ -8,11 +8,12 @@ One page that shows whether the home internet is up, with up to 7 days of latenc
 |---|---|
 | Up/down, latency, failed checks | The dashboard connects to three public servers every 10 seconds. This needs nothing from UniFi. |
 | Traffic, gateway CPU and memory, clients, last speed test | The UDM's Network app, every 30 seconds, using an API key |
-| Past traffic at startup | The UDM's own 5-minute and hourly history |
+| Past traffic at startup | The UDM's own 5-minute and hourly history. **Doesn't work on UniFi Network 11.x**, see below. |
 
 - **Outage:** every server fails twice in a row while the gateway still answers. If the gateway doesn't answer either, the page says "Can't tell", because the fault is inside the network.
 - **UniFi API:** Ubiquiti's documented API has no WAN latency, speed test or traffic history, so this uses the endpoints behind the UniFi web app (`stat/health` and `stat/report`). A UniFi update could change them. The internet checks would keep working.
-- **History:** it's kept in memory and saved to `DATA_DIR` every 5 minutes. If that's lost, only traffic comes back, from UniFi.
+- **History:** it's kept in memory and saved to `DATA_DIR` every 5 minutes. If that's lost, the graphs start again from empty.
+- **Past traffic on Network 11.x:** the console answers `stat/report` with an empty list, so nothing is filled in (seen on the UDM Pro on 2026-12-26). According to [another client's source](https://github.com/Art-of-WiFi/UniFi-API-client), the replacement is `/v2/api/stats/recent/series`. The dashboard doesn't use it yet.
 
 ## Settings
 
