@@ -1,0 +1,114 @@
+# Home network dashboard. Reach it on any node's address: http://10.0.40.14:30080
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: home-dashboard
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: home-dashboard
+  namespace: home-dashboard
+data:
+  UNIFI_URL: https://10.0.0.1
+  GATEWAY_ADDR: 10.0.0.1:443
+  DATA_DIR: /data
+  # One Name=URL per line. Restart the deployment after changing this.
+  LINKS: |
+    Hubble=http://10.0.40.14:30081
+    UniFi=https://10.0.0.1
+    Omni=https://omni.internal
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: home-dashboard
+  namespace: home-dashboard
+  labels: &labels
+    app.kubernetes.io/name: home-dashboard
+spec:
+  replicas: 1 # history is per pod, so more replicas would disagree
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels: *labels
+  template:
+    metadata:
+      labels: *labels
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: home-dashboard
+          image: ghcr.io/zachthieme/home-dashboard:latest
+          imagePullPolicy: Always
+          envFrom:
+            - configMapRef:
+                name: home-dashboard
+          env:
+            # Optional: without the secret, only the internet checks run.
+            - name: UNIFI_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: unifi
+                  key: api-key
+                  optional: true
+            - name: UNIFI_CERT_SHA256
+              valueFrom:
+                secretKeyRef:
+                  name: unifi
+                  key: cert-sha256
+                  optional: true
+          ports:
+            - name: http
+              containerPort: 8080
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 30
+          resources:
+            requests:
+              cpu: 10m
+              memory: 32Mi
+            limits:
+              memory: 96Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - name: data
+              mountPath: /data
+      volumes:
+        # Survives container restarts, not a new pod. Swap in a PVC once the
+        # cluster has storage.
+        - name: data
+          emptyDir:
+            sizeLimit: 64Mi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: home-dashboard
+  namespace: home-dashboard
+spec:
+  type: NodePort
+  selector:
+    app.kubernetes.io/name: home-dashboard
+  ports:
+    - name: http
+      port: 80
+      targetPort: http
+      nodePort: 30080

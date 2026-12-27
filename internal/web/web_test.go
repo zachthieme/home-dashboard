@@ -1,0 +1,48 @@
+package web
+
+import (
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+	"time"
+
+	"github.com/zachthieme/home-dashboard/internal/store"
+	"github.com/zachthieme/home-dashboard/internal/unifi"
+)
+
+func TestParseLinks(t *testing.T) {
+	got, err := ParseLinks("\nHubble=http://10.0.40.14:30081\n NAS = https://nas/?a=b \n")
+	if err != nil || len(got) != 2 || got[1] != (Link{"NAS", "https://nas/?a=b"}) {
+		t.Errorf("got %+v, %v", got, err)
+	}
+	for _, s := range []string{"NAS", "NAS=nas.local", "X=javascript:alert(1)", "=http://a"} {
+		if _, err := ParseLinks(s); err == nil {
+			t.Errorf("accepted %q", s)
+		}
+	}
+}
+
+func TestRoutes(t *testing.T) {
+	s := New(store.New(), []Link{}, true)
+	s.SetGateway(time.Now(), unifi.Health{Load: store.Load{Rx: 5}}, nil)
+	s.SetGateway(time.Now(), unifi.Health{}, errors.New("gone"))
+	h := s.Handler()
+	for path, want := range map[string]int{
+		"/": 200, "/app.js": 200, "/healthz": 200, "/nope": 404,
+		"/api/data?range=1h": 200, "/api/data?range=7d": 200, "/api/data?range=9y": 400,
+	} {
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, httptest.NewRequest(http.MethodGet, path, nil))
+		if w.Code != want {
+			t.Errorf("%s: got %d, want %d", path, w.Code, want)
+		}
+		if path == "/api/data?range=1h" {
+			var d struct{ Gateway Gateway }
+			if err := json.Unmarshal(w.Body.Bytes(), &d); err != nil || d.Gateway.OK || d.Gateway.Rx != 5 {
+				t.Errorf("a failed poll must keep old numbers but mark them: %+v, %v", d.Gateway, err)
+			}
+		}
+	}
+}
