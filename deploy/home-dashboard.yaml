@@ -16,6 +16,7 @@ data:
   # One Name=URL per line. Restart the deployment after changing this.
   LINKS: |
     Hubble=http://10.0.40.14:30081
+    NAS=https://nas.theverse:7443/portal/
     UniFi=https://10.0.0.1
     Omni=https://omni.internal
 ---
