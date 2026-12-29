@@ -284,7 +284,7 @@ function renderCluster() {
   $('nodes').replaceChildren(...group('Control plane', c.nodes.filter(n => n.controlPlane)), ...group('Workers', c.nodes.filter(n => !n.controlPlane)));
 }
 
-const githubTrouble = r => r.refused ? 'GitHub refused. Check the dashboard’s token.' : 'GitHub isn’t answering.';
+const githubTrouble = r => r.refused ? 'GitHub refused. Check the dashboard’s token.' : 'The dashboard can’t read it from GitHub.';
 // What to say about a reading from GitHub that is missing or old.
 const githubNote = r => !r.updated ? (r.refused ? githubTrouble(r) : 'Waiting for GitHub.') : r.ok && !lost ? '' : `From ${when(new Date(r.updated))}. ${lost ? '' : githubTrouble(r)}`;
 

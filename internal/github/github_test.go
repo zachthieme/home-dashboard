@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"reflect"
+	"strings"
 	"testing"
 )
 
@@ -61,11 +62,16 @@ func TestIssues(t *testing.T) {
 }
 
 func TestContributions(t *testing.T) {
-	answer := `{"data":{"user":{"contributionsCollection":{"contributionCalendar":{"totalContributions":7,"weeks":[
-		{"contributionDays":[{"date":"2026-12-26","contributionCount":0,"contributionLevel":"NONE"}]},
-		{"contributionDays":[{"date":"2026-12-27","contributionCount":7,"contributionLevel":"FOURTH_QUARTILE"}]}]}}}}}`
+	const page = `<td data-ix="0" data-date="2026-12-27" id="d-0-1" data-level="4" class="x"></td>
+		<tool-tip id="t1" for="d-0-1" class="y">1,207 contributions on December 27th.</tool-tip>
+		<td data-ix="0" data-date="2026-12-26" id="d-6-0" data-level="0" class="x"></td>
+		<tool-tip id="t2" for="d-6-0" class="y">No contributions on December 26th.</tool-tip>`
+	answer := page
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodPost || r.URL.Path != "/graphql" {
+		if r.Header.Get("Authorization") != "" {
+			t.Error("the token was sent to the public page")
+		}
+		if r.URL.Path != "/users/me/contributions" {
 			w.WriteHeader(http.StatusNotFound)
 			return
 		}
@@ -73,12 +79,22 @@ func TestContributions(t *testing.T) {
 	}))
 	defer srv.Close()
 	c := New(srv.URL, "secret")
-	want := Contributions{Total: 7, Days: []Day{{"2026-12-26", 0, 0}, {"2026-12-27", 7, 4}}}
+	c.web = srv.URL
+	want := Contributions{Total: 1207, Days: []Day{{"2026-12-26", 0, 0}, {"2026-12-27", 1207, 4}}}
 	if got, err := c.Contributions(t.Context(), "me"); err != nil || !reflect.DeepEqual(got, want) {
 		t.Errorf("got %+v, %v", got, err)
 	}
-	answer = `{"data":{"user":null},"errors":[{"message":"no"}]}`
-	if _, err := c.Contributions(t.Context(), "me"); !errors.Is(err, ErrRefused) {
-		t.Errorf("an error in a 200 answer: got %v", err)
+	if _, err := c.Contributions(t.Context(), "nobody"); err == nil {
+		t.Error("a missing profile was accepted")
+	}
+	for name, changed := range map[string]string{
+		"empty":    "<html></html>",
+		"no count": strings.ReplaceAll(page, "tool-tip", "span"),
+		"no level": strings.ReplaceAll(page, "data-level", "data-shade"),
+	} {
+		answer = changed
+		if got, err := c.Contributions(t.Context(), "me"); err == nil {
+			t.Errorf("%s: a changed page gave %+v", name, got)
+		}
 	}
 }

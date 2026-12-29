@@ -2,14 +2,16 @@
 package github
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"regexp"
+	"slices"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -54,18 +56,18 @@ type Issues struct {
 
 // Client reads from GitHub's API.
 type Client struct {
-	base, token string
-	http        *http.Client
+	api, web, token string
+	http            *http.Client
 }
 
 // New returns a client. Without a token it only sees public repositories.
-func New(base, token string) *Client {
-	return &Client{base: strings.TrimRight(base, "/"), token: token, http: &http.Client{Timeout: 15 * time.Second}}
+func New(api, token string) *Client {
+	return &Client{api: strings.TrimRight(api, "/"), web: "https://github.com", token: token, http: &http.Client{Timeout: 15 * time.Second}}
 }
 
-// call decodes the answer to one request into out.
-func (c *Client) call(ctx context.Context, method, path string, body []byte, out any) error {
-	req, err := http.NewRequestWithContext(ctx, method, c.base+path, bytes.NewReader(body))
+// call decodes what the API has at path into out.
+func (c *Client) call(ctx context.Context, path string, out any) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.api+path, http.NoBody)
 	if err != nil {
 		return fmt.Errorf("build request: %w", err)
 	}
@@ -106,7 +108,7 @@ func (c *Client) Issues(ctx context.Context, repo string) (Issues, error) {
 			DueOn string `json:"due_on"`
 		} `json:"milestone"`
 	}
-	if err := c.call(ctx, http.MethodGet, fmt.Sprintf("/repos/%s/issues?state=open&per_page=%d", repo, perPage), nil, &found); err != nil {
+	if err := c.call(ctx, fmt.Sprintf("/repos/%s/issues?state=open&per_page=%d", repo, perPage), &found); err != nil {
 		return Issues{}, fmt.Errorf("list issues of %s: %w", repo, err)
 	}
 	out := Issues{Open: []Issue{}, More: len(found) == perPage}
@@ -139,47 +141,67 @@ type Contributions struct {
 	Days  []Day `json:"days"`
 }
 
-const contributionsQuery = `query($login: String!) { user(login: $login) { contributionsCollection { contributionCalendar {
-	totalContributions weeks { contributionDays { date contributionCount contributionLevel } } } } } }`
+var (
+	dayCell = regexp.MustCompile(`<td[^>]*\bdata-date="[^>]*>`)
+	dayTip  = regexp.MustCompile(`<tool-tip[^>]*\bfor="([^"]+)"[^>]*>\s*(No|[\d,]+) contribution`)
+	attr    = regexp.MustCompile(`([\w-]+)="([^"]*)"`)
+)
 
-var levels = map[string]int{"FIRST_QUARTILE": 1, "SECOND_QUARTILE": 2, "THIRD_QUARTILE": 3, "FOURTH_QUARTILE": 4}
-
-// Contributions reads the graph on login's profile. It needs a token.
+// Contributions reads the graph from login's public profile. The API would be
+// tidier, but it leaves out private work in every repository the token can't
+// see, and so gives a total that is too low without saying so.
 func (c *Client) Contributions(ctx context.Context, login string) (Contributions, error) {
-	query, err := json.Marshal(map[string]any{"query": contributionsQuery, "variables": map[string]string{"login": login}})
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.web+"/users/"+url.PathEscape(login)+"/contributions", http.NoBody)
 	if err != nil {
-		return Contributions{}, fmt.Errorf("build query: %w", err)
+		return Contributions{}, fmt.Errorf("build request: %w", err)
 	}
-	var found struct {
-		Data struct {
-			User *struct {
-				Collection struct {
-					Calendar struct {
-						Total int `json:"totalContributions"`
-						Weeks []struct {
-							Days []struct {
-								Date  string `json:"date"`
-								Count int    `json:"contributionCount"`
-								Level string `json:"contributionLevel"`
-							} `json:"contributionDays"`
-						} `json:"weeks"`
-					} `json:"contributionCalendar"`
-				} `json:"contributionsCollection"`
-			} `json:"user"`
-		} `json:"data"`
-	}
-	if err := c.call(ctx, http.MethodPost, "/graphql", query, &found); err != nil {
+	req.Header.Set("User-Agent", "home-dashboard") // and no token: the page is public
+	res, err := c.http.Do(req)
+	if err != nil {
 		return Contributions{}, fmt.Errorf("read contributions of %s: %w", login, err)
 	}
-	if found.Data.User == nil { // GraphQL reports errors with a 200
-		return Contributions{}, fmt.Errorf("read contributions of %s: %w: no such user in the answer", login, ErrRefused)
+	defer func() { _ = res.Body.Close() }()
+	if res.StatusCode != http.StatusOK {
+		return Contributions{}, fmt.Errorf("read contributions of %s: %s", login, res.Status)
 	}
-	cal := found.Data.User.Collection.Calendar
-	out := Contributions{Total: cal.Total, Days: []Day{}}
-	for _, w := range cal.Weeks {
-		for _, d := range w.Days {
-			out.Days = append(out.Days, Day{d.Date, d.Count, levels[d.Level]})
+	page, err := io.ReadAll(io.LimitReader(res.Body, maxResponse))
+	if err != nil {
+		return Contributions{}, fmt.Errorf("read contributions of %s: %w", login, err)
+	}
+	return parseContributions(string(page))
+}
+
+// parseContributions fails on anything it doesn't expect, because a page that
+// GitHub has changed must not turn into wrong numbers.
+func parseContributions(page string) (Contributions, error) {
+	counts := map[string]int{}
+	for _, m := range dayTip.FindAllStringSubmatch(page, -1) {
+		n := 0
+		if m[2] != "No" {
+			var err error
+			if n, err = strconv.Atoi(strings.ReplaceAll(m[2], ",", "")); err != nil {
+				return Contributions{}, fmt.Errorf("contribution count %q: %w", m[2], err)
+			}
 		}
+		counts[m[1]] = n
 	}
+	out := Contributions{Days: []Day{}}
+	for _, cell := range dayCell.FindAllString(page, -1) {
+		at := map[string]string{}
+		for _, m := range attr.FindAllStringSubmatch(cell, -1) {
+			at[m[1]] = m[2]
+		}
+		count, found := counts[at["id"]]
+		level, err := strconv.Atoi(at["data-level"])
+		if _, badDate := time.Parse(time.DateOnly, at["data-date"]); !found || err != nil || badDate != nil || level < 0 || level > 4 {
+			return Contributions{}, fmt.Errorf("GitHub's contribution page has changed: can't read %s", cell)
+		}
+		out.Days = append(out.Days, Day{at["data-date"], count, level})
+		out.Total += count
+	}
+	if len(out.Days) == 0 {
+		return Contributions{}, errors.New("GitHub's contribution page has changed: no days in it")
+	}
+	slices.SortFunc(out.Days, func(a, b Day) int { return strings.Compare(a.Date, b.Date) }) // the page goes by weekday
 	return out, nil
 }
