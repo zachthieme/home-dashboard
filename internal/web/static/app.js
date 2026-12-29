@@ -30,8 +30,8 @@ const CHARTS = [
     series: [{ key: 'cpu', name: 'CPU', cls: 's1' }, { key: 'mem', name: 'Memory', cls: 's2' }] },
 ];
 
-function ticks(top) {
-  const raw = top / 4, mag = 10 ** Math.floor(Math.log10(raw));
+function ticks(top, parts = 4) {
+  const raw = top / parts, mag = 10 ** Math.floor(Math.log10(raw));
   const step = [1, 2, 2.5, 5, 10].map(m => m * mag).find(s => s >= raw * 0.999);
   const out = [];
   for (let i = 0; i <= Math.ceil(top / step - 0.001); i++) out.push(i * step);
@@ -167,41 +167,69 @@ function age() {
 const isStale = () => lost || age() > STALE;
 
 const SPARKS = [
-  { name: 'Latency', key: 'latency', kind: 'line', min: 20, check: true, value: () => data.status.state === 'down' ? 'no answer' : ms(data.status.latency) },
-  { name: 'Download', key: 'rx', kind: 'area', min: 1e6, value: () => bits(data.gateway.updated ? data.gateway.rx : null) },
-  { name: 'Upload', key: 'tx', kind: 'area', min: 1e6, value: () => bits(data.gateway.updated ? data.gateway.tx : null) },
+  { name: 'Latency', key: 'latency', kind: 'line', fmt: ms, min: 20, check: true, value: () => data.status.state === 'down' ? 'no answer' : ms(data.status.latency) },
+  { name: 'Download', key: 'rx', kind: 'area', fmt: bits, min: 1e6, value: () => bits(data.gateway.updated ? data.gateway.rx : null) },
+  { name: 'Upload', key: 'tx', kind: 'area', fmt: bits, min: 1e6, value: () => bits(data.gateway.updated ? data.gateway.tx : null) },
 ];
 for (const s of SPARKS) {
   s.number = el('b', { textContent: '–' });
-  s.box = el('div', {}, el('span', { textContent: s.name }), s.number);
-  s.svg = svg('svg', { viewBox: '0 0 1000 54', preserveAspectRatio: 'none', 'aria-hidden': 'true' });
+  s.note = el('small');
+  s.svg = svg('svg', { 'aria-hidden': 'true' }); // the note says the same in words
+  s.box = el('div', {}, el('span', { textContent: s.name }), s.number, s.note);
   s.box.append(s.svg);
   $('sparks').append(s.box);
+  new ResizeObserver(() => { if (data && s.width !== s.svg.clientWidth) drawSpark(s, isStale()); }).observe(s.svg);
 }
+
+// "80 Mbps" rather than "80.0 Mbps".
+const short = (fmt, v) => v ? fmt(v).replace('.0', '') : '0';
 
 // The window ends now, not when the data was sent, so missing time shows as a gap.
 function drawSpark(s, stale) {
-  const H = 54, len = SPAN[data.range], pts = data.history.points, step = data.step;
-  const end = (Date.parse(data.now) + Date.now() - received) / 1000, x = t => Math.max(0, Math.min(1000, (t - end + len) / len * 1000));
-  const top = Math.max(s.min, ...pts.map(p => p[s.key] ?? 0)), y = v => H - v / top * (H - 2);
-  const live = pts.filter(p => p.t + step > end - len);
+  const W = s.width = s.svg.clientWidth, H = 112, T = 7, B = H - 22, len = SPAN[data.range], step = data.step;
+  if (W < 80) return;
+  const end = (Date.parse(data.now) + Date.now() - received) / 1000, from = end - len;
+  const pts = data.history.points.filter(p => p.t + step > from), vals = pts.map(p => p[s.key]).filter(v => v != null);
+  const ys = ticks(Math.max(s.min, ...vals), 2), top = ys.at(-1);
+  const L = 8 + 6.6 * Math.max(...ys.map(v => short(s.fmt, v).length)), R = W - 1;
+  const x = t => L + Math.max(0, Math.min(1, (t - from) / len)) * (R - L), y = v => B - v / top * (B - T);
+  s.note.textContent = vals.length ? `avg ${s.fmt(vals.reduce((a, v) => a + v, 0) / vals.length)}, peak ${s.fmt(Math.max(...vals))}` : 'no data yet';
+
+  const parts = [], text = (str, at) => { const t = svg('text', at); t.textContent = str; parts.push(t); };
+  for (const v of ys) {
+    parts.push(svg('line', { class: 'spark-grid', x1: L, x2: R, y1: y(v), y2: y(v) }));
+    text(short(s.fmt, v), { x: L - 6, y: y(v) + 4, 'text-anchor': 'end' });
+  }
+  for (const at of timeTicks(from, end, Math.max(2, Math.floor((R - L) / 41)))) {
+    parts.push(svg('line', { class: 'spark-grid', x1: x(at), x2: x(at), y1: T, y2: B }));
+    if (x(at) < L + 14 || x(at) > R - 18) continue; // the label would run past the edge
+    const d = new Date(at * 1000);
+    text(data.range === '7d' ? d.toLocaleDateString([], { weekday: 'short' }) : data.range === '1h' ? clock(d).replace(/\s?[AP]M/i, '') : d.toLocaleTimeString([], { hour: 'numeric' }), { x: x(at), y: H - 5, 'text-anchor': 'middle' });
+  }
+  for (const o of data.history.outages) {
+    const a = x(Date.parse(o.start) / 1000), b = x(o.end ? Date.parse(o.end) / 1000 : end);
+    if (b > L) parts.push(svg('rect', { class: 'spark-outage', x: Math.min(a, R - 2), y: T, width: Math.max(2, b - a), height: B - T }));
+  }
+
   let d = '', run = [];
   const flush = () => {
-    if (run.length && s.kind === 'line') d += `M${run.length === 1 ? [run[0], [run[0][0] + 3, run[0][1]]].join('L') : run.join('L')}`;
-    if (run.length && s.kind === 'area') d += `M${run[0][0]},${H}L${run.join('L')}L${run.at(-1)[0]},${H}Z`;
+    if (run.length && s.kind === 'line') d += `M${run.length === 1 ? [run[0], [run[0][0] + 1, run[0][1]]].join('L') : run.join('L')}`;
+    if (run.length && s.kind === 'area') d += `M${run[0][0]},${B}L${run.join('L')}L${run.at(-1)[0]},${B}Z`;
     run = [];
   };
-  for (const p of live) {
+  for (const p of pts) {
     const v = p[s.key];
     if (v == null) { flush(); continue; }
-    run.push([x(Math.min(p.t + step / 2, end)).toFixed(1), y(v).toFixed(1)]);
+    run.push([+x(Math.min(p.t + step / 2, end)).toFixed(1), +y(v).toFixed(1)]);
   }
   flush();
-  const parts = [svg('path', { class: `spark-${s.kind}`, d })];
+  parts.push(svg('path', { class: `spark-${s.kind}`, d }));
   if (stale && data.status.lastCheck) {
-    const from = x(end - age());
-    if (from < 1000) parts.push(svg('rect', { class: 'gap', x: from, y: 0, width: 1000 - from, height: H }));
+    const a = x(end - age());
+    if (a < R) parts.push(svg('rect', { class: 'gap', x: a, y: T, width: R - a, height: B - T }));
   }
+  parts.push(svg('rect', { class: 'spark-frame', x: L, y: T, width: R - L, height: B - T }));
+  s.svg.setAttribute('viewBox', `0 0 ${W} ${H}`);
   s.svg.replaceChildren(...parts);
 }
 
@@ -221,8 +249,15 @@ function renderStatus() {
   // A tab in the background doesn't load, so its title makes no claim once it's old.
   const icon = { up: '✓', down: '✕' }[state] || '?';
   document.title = stale && document.hidden ? 'Home network' : `${icon} Home network`;
-  if (stale !== renderStatus.stale) { renderStatus.stale = stale; renderCluster(); }
+  if (stale !== renderStatus.stale) { renderStatus.stale = stale; renderCluster(); renderOverview(); }
   if (stale || renderStatus.drawn !== data) { renderStatus.drawn = data; for (const p of SPARKS) drawSpark(p, stale); }
+}
+
+const whole = v => v == null ? '–' : `${Math.round(v)}%`;
+function meter(cls, percent, label) {
+  const g = svg('svg', { class: 'meter', viewBox: '0 0 100 12', preserveAspectRatio: 'none', 'aria-hidden': 'true' });
+  g.append(svg('rect', { class: cls, width: Math.min(100, percent ?? 0), height: 12 }));
+  return [g, label];
 }
 
 function renderCluster() {
@@ -238,16 +273,11 @@ function renderCluster() {
   // Every node here is called talos-something, so the shared start says nothing.
   const first = all > 1 ? c.nodes[0].name.slice(0, c.nodes[0].name.indexOf('-') + 1) : '';
   const cut = c.nodes.every(n => n.name.startsWith(first)) ? first.length : 0;
-  const meter = (name, cls, v) => {
-    const g = svg('svg', { viewBox: '0 0 100 12', preserveAspectRatio: 'none', 'aria-hidden': 'true' });
-    g.append(svg('rect', { class: cls, width: Math.min(100, v ?? 0), height: 12 }));
-    return [g, `${name} ${v == null ? '–' : `${Math.round(v)}%`}`];
-  };
   const group = (name, nodes) => {
     if (!nodes.length) return [];
     const box = el('section', {}, el('h3', { textContent: name }), el('div', {}, ...nodes.map(n => el('div', {}, el('b', { textContent: n.name.slice(cut) }),
       n.ready ? '' : el('span', { className: 'bad', textContent: 'not ready' }),
-      ...meter('CPU', 'cpu', n.cpu), ...meter('Memory', 'mem', n.mem)))));
+      ...meter('cpu', n.cpu, `CPU ${whole(n.cpu)}`), ...meter('mem', n.mem, `Memory ${whole(n.mem)}`)))));
     box.style.flex = `${nodes.length} 1 ${nodes.length * 130 - 20}px`; // so nodes are equally wide in both
     return [box];
   };
@@ -282,27 +312,55 @@ $('links').addEventListener('keydown', e => {
   closeMenus(); open?.focus();
 });
 
+const outageEnd = o => Date.parse(o.end || data.now) / 1000;
+
+// One bar per slice of the time range: red if any outage touched it.
+function uptimeStrip(outages) {
+  const n = { '1h': 60, '6h': 72, '24h': 96, '7d': 84 }[data.range], end = Date.parse(data.now) / 1000, len = SPAN[data.range], slice = len / n;
+  const strip = svg('svg', { class: 'strip', viewBox: `0 0 ${n * 10} 40`, preserveAspectRatio: 'none', 'aria-hidden': 'true' });
+  for (let i = 0; i < n; i++) {
+    const a = end - len + i * slice, b = a + slice, hit = outages.filter(o => Date.parse(o.start) / 1000 < b && outageEnd(o) > a);
+    const known = data.history.points.some(p => p.loss != null && p.t < b && p.t + data.step > a);
+    const bar = svg('rect', { class: hit.length ? 'out' : known ? 'ok' : 'none', x: i * 10 + 1, width: 8, height: 40 }), tip = svg('title');
+    tip.textContent = `${dayClock(new Date(a * 1000))}: ${hit.length ? hit.map(o => `offline ${span(outageEnd(o) - Date.parse(o.start) / 1000)}`).join(', ') : known ? 'online' : 'no data'}`;
+    bar.append(tip); strip.append(bar);
+  }
+  return strip;
+}
+
+function renderOverview() {
+  const { gateway: g, history: h } = data, start = Date.parse(data.now) / 1000 - SPAN[data.range];
+  const down = h.outages.reduce((sum, o) => sum + Math.max(0, outageEnd(o) - Math.max(start, Date.parse(o.start) / 1000)), 0);
+  const panel = (title, value, note, ...kids) => el('div', {}, el('h3', { textContent: title }), el('p', {}, el('b', { textContent: value }), ` ${note}`), ...kids);
+  const strip = uptimeStrip(h.outages);
+  const panels = [panel('Uptime', uptime(h.uptime), h.outages.length ? `${plural(h.outages.length, 'outage')}, ${span(down)} in total` : 'no outages', strip,
+    el('div', { className: 'ends' }, el('span', { textContent: `${RANGES[data.range].replace('Last hour', '1 hour')} ago` }), el('span', { textContent: strip.querySelector('.none') ? 'pale: no data' : '' }), el('span', { textContent: 'now' })))];
+  if (g.updated && g.speedTest) {
+    const t = g.speedTest, top = ticks(Math.max(t.down, t.up, 1)).at(-1), rate = v => `${Math.round(v)} Mbps`;
+    panels.push(panel('Speed test', rate(t.down), `down, ${when(new Date(t.at))}`, ...meter('down', t.down / top * 100, `Download ${rate(t.down)}`), ...meter('up', t.up / top * 100, `Upload ${rate(t.up)}`)));
+  }
+  if (g.updated) {
+    const old = !g.ok || isStale();
+    const box = panel('Gateway', String(g.clients), `devices ${old ? `at ${when(new Date(g.updated))}` : 'connected'}`, ...meter('cpu', g.cpu, `CPU ${whole(g.cpu)}`), ...meter('mem', g.mem, `Memory ${whole(g.mem)}`));
+    box.classList.toggle('stale', old);
+    panels.push(box);
+  }
+  $('overview').replaceChildren(...panels);
+}
+
 function render() {
-  const { status, gateway: g, history: h } = data, now = Date.parse(data.now);
+  const { status, gateway: g, history: h } = data;
   renderLinks(); renderStatus(); renderCluster();
   for (const s of SPARKS) {
     s.number.textContent = s.value();
     s.box.className = s.check ? (status.state === 'down' ? 'bad' : '') : (g.updated && !g.ok ? 'old' : '');
   }
   const last = h.outages[0], label = during();
-  const lasted = o => span(((o.end ? Date.parse(o.end) : now) - Date.parse(o.start)) / 1000);
-  $('summary').textContent = `${label[0].toUpperCase()}${label.slice(1)}. ${!last ? 'No outages.' : !last.end ? `${plural(h.outages.length, 'outage')}, including this one.`
-    : `${plural(h.outages.length, 'outage')}, the latest ${when(new Date(last.start))} for ${lasted(last)}.`}`;
+  const lasted = o => span(outageEnd(o) - Date.parse(o.start) / 1000);
+  $('summary').replaceChildren(`${label[0].toUpperCase()}${label.slice(1)}. `, ...(last ? [el('i')] : []), !last ? 'No outages.' : !last.end
+    ? `${plural(h.outages.length, 'outage')}, including this one.` : `${plural(h.outages.length, 'outage')}, the latest ${when(new Date(last.start))} for ${lasted(last)}.`);
 
-  const fact = (name, value, note) => el('div', {}, el('dt', { textContent: name }), el('dd', {}, value, el('small', { textContent: note })));
-  const read = g.ok ? 'now' : g.updated ? `at ${when(new Date(g.updated))}` : '';
-  const facts = [fact('Uptime', uptime(h.uptime), label)];
-  if (g.updated) {
-    facts.push(fact('Devices', String(g.clients), read));
-    if (g.mem != null) facts.push(fact('Gateway memory', pct(g.mem), read));
-    if (g.speedTest) facts.push(fact('Speed test', `${Math.round(g.speedTest.down)} / ${Math.round(g.speedTest.up)} Mbps`, `down / up, ${when(new Date(g.speedTest.at))}`));
-  }
-  $('facts').replaceChildren(...facts);
+  renderOverview();
   notice(g.configured && g.updated && !g.ok ? `UniFi isn’t answering. Traffic and gateway numbers are from ${when(new Date(g.updated))}.` : '');
   $('outages').replaceChildren(...(h.outages.length ? h.outages.map(o =>
     el('li', {}, el('b', { textContent: dayClock(new Date(o.start)) }), `${lasted(o)}${o.end ? '' : ' so far'}`))

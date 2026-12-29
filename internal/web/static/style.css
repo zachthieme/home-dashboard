@@ -30,7 +30,7 @@ h3 { font-size: 19px; font-weight: 700; line-height: 1.25; }
    gateway and cluster still report. It goes grey only when nothing is current. */
 #hero { --fg: #f4faf8; --sub: #cfe3e1; --mark: var(--fg); --line: #ffd0a1; --fill: #8fd0c5; --frame: #6fa3a6; display: grid; gap: 28px 48px; padding-top: 30px; padding-bottom: 28px; background: var(--teal); color: var(--fg); }
 /* Wide enough for the graphs to sit beside the status. */
-@media (min-width: 960px) {
+@media (min-width: 1180px) {
   #hero { grid-template-columns: 370px minmax(0, 1fr); align-items: start; }
   #hero #sparks { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 }
@@ -38,14 +38,19 @@ h3 { font-size: 19px; font-weight: 700; line-height: 1.25; }
 #hero.stale { --fg: var(--ink); --sub: var(--ink); --mark: var(--ink); --line: var(--ink); --fill: var(--ink); --frame: #7d8c8b; background: #c6cfcd; }
 #state { font-size: clamp(60px, 16vw, 92px); font-weight: 800; line-height: .95; letter-spacing: -.035em; color: var(--mark); }
 #updated { margin-top: 12px; font-size: 21px; line-height: 1.35; font-weight: 500; }
-#sparks { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr)); gap: 20px 24px; }
+#sparks { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr)); gap: 20px 24px; }
 #hero > div, #sparks > div { min-width: 0; }
 #sparks span { display: block; color: var(--sub); }
 #sparks b { display: block; font-size: 30px; font-weight: 700; line-height: 1.2; white-space: nowrap; }
 #sparks .bad b { color: var(--mark); }
 #sparks .old b { opacity: .6; }
-#sparks svg { height: 72px; margin-top: 8px; padding: 8px 0 0; border: 1px solid var(--frame); }
-.spark-line { fill: none; stroke: var(--line); stroke-width: 2.5; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
+#sparks small { display: block; white-space: nowrap; font-size: 14px; color: var(--sub); }
+#sparks svg { height: 112px; margin-top: 6px; }
+#sparks text { fill: var(--sub); font-size: 12px; }
+.spark-grid { stroke: var(--frame); opacity: .45; } .spark-frame { fill: none; stroke: var(--frame); }
+.spark-outage, #summary i { fill: var(--alert); background: var(--alert); opacity: .6; }
+#summary i { display: inline-block; width: 10px; height: 12px; margin: 0 6px 0 4px; vertical-align: -1px; }
+.spark-line { fill: none; stroke: var(--line); stroke-width: 2; stroke-linejoin: round; }
 .spark-area { fill: var(--fill); }
 .gap { fill: var(--fg); opacity: .2; }
 #summary { margin-top: 14px; font-size: 15px; color: var(--sub); }
@@ -57,7 +62,7 @@ h3 { font-size: 19px; font-weight: 700; line-height: 1.25; }
 #nodes section > div { display: grid; grid-template-columns: repeat(auto-fill, minmax(110px, 1fr)); gap: 18px 20px; margin-top: 10px; padding-top: 12px; border-top: 1px solid var(--rule); }
 #nodes b { display: block; font-size: 17px; font-weight: 700; overflow-wrap: anywhere; }
 #nodes .bad { color: var(--bad); font-weight: 700; }
-#nodes svg { height: 12px; margin: 6px 0 3px; background: var(--track); }
+.meter { height: 12px; margin: 6px 0 3px; background: var(--track); }
 .cpu { fill: var(--teal); } .mem { fill: #e09a5f; }
 .stale .cpu { fill: #74797a; } .stale .mem { fill: #a3a8a8; }
 
@@ -66,10 +71,13 @@ h3 { font-size: 19px; font-weight: 700; line-height: 1.25; }
 #ranges { display: flex; flex-wrap: wrap; gap: 0 22px; }
 #ranges button { color: var(--ink-2); font-size: 17px; }
 #ranges button[aria-pressed=true] { color: var(--ink); font-weight: 700; text-decoration: underline; text-decoration-thickness: 2px; text-underline-offset: 7px; }
-#facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 14px 28px; margin: 14px 0 34px; }
-#facts dt { font-size: 15px; color: var(--ink-2); }
-#facts dd { font-size: 22px; font-weight: 700; line-height: 1.25; }
-#facts small { display: block; font-size: 14px; font-weight: 400; color: var(--ink-2); }
+#overview { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 230px), 1fr)); gap: 28px 48px; margin: 16px 0 40px; font-size: 14px; }
+@media (min-width: 900px) { #overview { grid-template-columns: minmax(0, 2fr) minmax(0, 1fr) minmax(0, 1fr); } }
+#overview p { margin: 2px 0 10px; color: var(--ink-2); font-size: 15px; }
+#overview b { color: var(--ink); font-size: 26px; font-weight: 700; margin-right: 4px; }
+.strip { height: 48px; } .strip .ok { fill: var(--teal); } .strip .out { fill: var(--bad); } .strip .none { fill: var(--track); }
+.ends { display: flex; justify-content: space-between; margin-top: 4px; color: var(--ink-2); }
+.meter .down { fill: var(--s1); } .meter .up { fill: var(--s2); }
 #charts { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 460px), 1fr)); gap: 36px 48px; margin-bottom: 36px; transition: opacity .15s; }
 #charts.loading { opacity: .5; }
 .card { min-width: 0; position: relative; }
