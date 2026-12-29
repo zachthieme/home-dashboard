@@ -243,9 +243,15 @@ function renderCluster() {
     g.append(svg('rect', { class: cls, width: Math.min(100, v ?? 0), height: 12 }));
     return [g, `${name} ${v == null ? '–' : `${Math.round(v)}%`}`];
   };
-  $('nodes').replaceChildren(...c.nodes.map(n => el('div', {}, el('b', { textContent: n.name.slice(cut) }),
-    n.ready ? (n.controlPlane ? 'control plane' : 'worker') : el('span', { className: 'bad', textContent: 'not ready' }),
-    ...meter('CPU', 'cpu', n.cpu), ...meter('Memory', 'mem', n.mem))));
+  const group = (name, nodes) => {
+    if (!nodes.length) return [];
+    const box = el('section', {}, el('h3', { textContent: name }), el('div', {}, ...nodes.map(n => el('div', {}, el('b', { textContent: n.name.slice(cut) }),
+      n.ready ? '' : el('span', { className: 'bad', textContent: 'not ready' }),
+      ...meter('CPU', 'cpu', n.cpu), ...meter('Memory', 'mem', n.mem)))));
+    box.style.flex = `${nodes.length} 1 ${nodes.length * 130 - 20}px`; // so nodes are equally wide in both
+    return [box];
+  };
+  $('nodes').replaceChildren(...group('Control plane', c.nodes.filter(n => n.controlPlane)), ...group('Workers', c.nodes.filter(n => !n.controlPlane)));
 }
 
 function closeMenus(except) {

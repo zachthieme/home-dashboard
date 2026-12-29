@@ -52,7 +52,9 @@ h3 { font-size: 19px; font-weight: 700; line-height: 1.25; }
 
 #notice { padding-top: 12px; padding-bottom: 12px; background: #ffd0a1; font-weight: 500; }
 #cluster { padding-top: 30px; padding-bottom: 36px; }
-#nodes { display: grid; grid-template-columns: repeat(auto-fill, minmax(128px, 1fr)); gap: 18px 20px; margin-top: 14px; font-size: 14px; }
+#nodes { display: flex; flex-wrap: wrap; gap: 26px 20px; margin-top: 18px; font-size: 14px; }
+#nodes section { min-width: 0; }
+#nodes section > div { display: grid; grid-template-columns: repeat(auto-fill, minmax(110px, 1fr)); gap: 18px 20px; margin-top: 10px; padding-top: 12px; border-top: 1px solid var(--rule); }
 #nodes b { display: block; font-size: 17px; font-weight: 700; overflow-wrap: anywhere; }
 #nodes .bad { color: var(--bad); font-weight: 700; }
 #nodes svg { height: 12px; margin: 6px 0 3px; background: var(--track); }
