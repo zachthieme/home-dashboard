@@ -1,65 +1,93 @@
+/* The font ships with the page: during an outage a web font wouldn't load. */
+@font-face { font-family: "Schibsted Grotesk"; src: url(fonts/schibsted-grotesk.woff2) format("woff2"); font-weight: 400 900; font-display: swap; }
 :root {
-  color-scheme: light dark;
-  --page: #f9f9f9; --surface: #fff; --ink: #191919; --ink-2: #666;
-  --grid: #e7e7e7; --axis: #c2c2c2; --border: rgba(11,11,11,.1);
-  --s1: #257de0; --s2: #f47230; --good: #0aac23; --warning: #fbb315; --critical: #dc3c3d;
-}
-@media (prefers-color-scheme: dark) {
-  :root {
-    --page: #0b0b0b; --surface: #191919; --ink: #efefef; --ink-2: #9c9c9c;
-    --grid: #303030; --axis: #474747; --border: rgba(255,255,255,.1);
-    --s1: #338ced; --s2: #e76624;
-  }
+  color-scheme: light;
+  --page: #f1f6f5; --ink: #0d2b31; --ink-2: #46605f; --rule: #c3d3d0; --track: #d5e2e0;
+  --band: #0d373f; --teal: #17616b; --alert: #ffa08a; --bad: #b23a2a;
+  --s1: #17616b; --s2: #c26f2c;
 }
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
-body { margin: 0; background: var(--page); color: var(--ink); font: 15px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; }
-main { max-width: 1120px; margin: 0 auto; padding: 24px 16px 48px; display: grid; gap: 16px; }
-main > * { min-width: 0; margin: 0; }
-header { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; justify-content: space-between; }
-h1 { font-size: 18px; margin: 0; }
-h2 { font-size: 15px; margin: 0; }
-nav { display: flex; flex-wrap: wrap; gap: 8px; }
-nav a, button { font: inherit; color: var(--ink); background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 6px 14px; text-decoration: none; cursor: pointer; }
-nav a:hover, button:hover { border-color: var(--ink-2); }
-:focus-visible { outline: 2px solid var(--s1); outline-offset: 2px; }
-#notice { padding: 10px 14px; border-radius: 8px; background: var(--surface); border: 1px solid var(--warning); }
-#hero { display: flex; align-items: center; gap: 18px; padding: 8px 0; }
-#hero strong { display: block; font-size: 48px; line-height: 1.1; font-weight: 600; }
-#state-detail { color: var(--ink-2); }
-#state-icon { flex: none; width: 52px; height: 52px; border-radius: 50%; display: grid; place-items: center; font-size: 28px; font-weight: 700; color: #fff; background: var(--axis); }
-#state-icon.up { background: var(--good); }
-#state-icon.down { background: var(--critical); }
-#state-icon.unknown { background: var(--warning); color: #0b0b0b; }
-#tiles { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
-@media (max-width: 700px) { #tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
-.tile, .card { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 14px 16px; }
-.tile span, .tile small { display: block; color: var(--ink-2); font-size: 13px; }
-.tile b { display: block; font-size: 24px; font-weight: 600; }
-#ranges { display: flex; gap: 8px; margin-top: 8px; }
-#ranges button[aria-pressed=true] { background: var(--ink); color: var(--page); }
-#charts { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 460px), 1fr)); gap: 16px; transition: opacity .15s; }
+body { margin: 0; background: var(--page); color: var(--ink); font: 16px/1.45 "Schibsted Grotesk", "Helvetica Neue", Arial, sans-serif; }
+h1, h2, h3, p, ul, dl, dd { margin: 0; padding: 0; }
+ul { list-style: none; }
+button { font: inherit; color: inherit; background: none; border: 0; padding: 0; min-height: 44px; cursor: pointer; }
+h2 { font-size: 26px; font-weight: 800; line-height: 1.2; letter-spacing: -.01em; }
+h3 { font-size: 19px; font-weight: 700; line-height: 1.25; }
+:focus-visible { outline: 2px solid currentColor; outline-offset: 3px; }
+.band { padding-left: clamp(16px, 4vw, 56px); padding-right: clamp(16px, 4vw, 56px); }
+
+#links { display: flex; flex-wrap: wrap; gap: 0 clamp(18px, 3vw, 36px); background: var(--band); color: #f4faf8; }
+.menu { position: relative; }
+.menu button { display: flex; align-items: center; gap: 8px; min-height: 48px; font-size: 17px; font-weight: 500; }
+.menu button::after { content: ""; width: 7px; height: 7px; margin-top: -4px; border: solid; border-width: 0 2px 2px 0; transform: rotate(45deg); }
+.menu ul { position: absolute; left: -16px; top: 100%; z-index: 2; width: 286px; padding: 6px 0; background: var(--page); color: var(--ink); box-shadow: 0 6px 20px rgba(5, 25, 30, .35); }
+.menu a { display: flex; justify-content: space-between; align-items: center; gap: 16px; min-height: 48px; padding: 0 16px; color: inherit; font-size: 19px; font-weight: 700; text-decoration: none; }
+.menu a:hover, .menu a:focus-visible { background: var(--track); outline-offset: -2px; }
+.menu small { font-size: 14px; font-weight: 400; color: var(--ink-2); text-align: right; }
+
+/* The background stays teal while data is coming in, even in an outage: the
+   gateway and cluster still report. It goes grey only when nothing is current. */
+#hero { --fg: #f4faf8; --sub: #cfe3e1; --mark: var(--fg); --line: #ffd0a1; --fill: #8fd0c5; padding-top: 30px; padding-bottom: 28px; background: var(--teal); color: var(--fg); }
+#hero.down, #hero.unknown { --mark: var(--alert); }
+#hero.stale { --fg: var(--ink); --sub: var(--ink); --mark: var(--ink); --line: var(--ink); --fill: var(--ink); background: #c6cfcd; }
+#state { font-size: clamp(60px, 16vw, 92px); font-weight: 800; line-height: .95; letter-spacing: -.035em; color: var(--mark); }
+#updated { margin-top: 12px; font-size: 21px; line-height: 1.35; font-weight: 500; }
+#sparks { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 20px 28px; margin-top: 30px; }
+#sparks > div { min-width: 0; }
+#sparks span { display: block; color: var(--sub); }
+#sparks b { display: block; font-size: 30px; font-weight: 700; line-height: 1.2; white-space: nowrap; }
+#sparks .bad b { color: var(--mark); }
+#sparks .old b { opacity: .6; }
+#sparks svg { height: 54px; }
+.spark-line { fill: none; stroke: var(--line); stroke-width: 2.5; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
+.spark-bar { fill: var(--line); } .spark-area { fill: var(--fill); } .spark-now { fill: var(--mark); }
+.gap { fill: var(--fg); opacity: .2; }
+#summary { margin-top: 14px; font-size: 15px; color: var(--sub); }
+
+#notice { padding-top: 12px; padding-bottom: 12px; background: #ffd0a1; font-weight: 500; }
+#cluster { padding-top: 30px; padding-bottom: 36px; }
+#nodes { display: grid; grid-template-columns: repeat(auto-fill, minmax(128px, 1fr)); gap: 18px 20px; margin-top: 14px; font-size: 14px; }
+#nodes b { display: block; font-size: 17px; font-weight: 700; overflow-wrap: anywhere; }
+#nodes .bad { color: var(--bad); font-weight: 700; }
+#nodes svg { height: 12px; margin: 6px 0 3px; background: var(--track); }
+.cpu { fill: var(--teal); } .mem { fill: #e09a5f; }
+.stale .cpu { fill: #74797a; } .stale .mem { fill: #a3a8a8; }
+
+#history { padding-top: 28px; padding-bottom: 56px; border-top: 1px solid var(--rule); }
+.head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 4px 24px; }
+#ranges { display: flex; flex-wrap: wrap; gap: 0 22px; }
+#ranges button { color: var(--ink-2); font-size: 17px; }
+#ranges button[aria-pressed=true] { color: var(--ink); font-weight: 700; text-decoration: underline; text-decoration-thickness: 2px; text-underline-offset: 7px; }
+#facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 14px 28px; margin: 14px 0 34px; }
+#facts dt { font-size: 15px; color: var(--ink-2); }
+#facts dd { font-size: 22px; font-weight: 700; line-height: 1.25; }
+#facts small { display: block; font-size: 14px; font-weight: 400; color: var(--ink-2); }
+#charts { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 460px), 1fr)); gap: 36px 48px; margin-bottom: 36px; transition: opacity .15s; }
 #charts.loading { opacity: .5; }
 .card { min-width: 0; position: relative; }
-.head { display: flex; flex-wrap: wrap; gap: 4px 16px; justify-content: space-between; align-items: baseline; }
-.sub { color: var(--ink-2); font-size: 13px; margin: 2px 0 8px; }
-.legend { display: flex; gap: 14px; font-size: 13px; color: var(--ink-2); }
-.key { display: inline-block; width: 14px; height: 0; border-top: 2px solid; vertical-align: middle; margin-right: 6px; }
+.sub { color: var(--ink-2); font-size: 15px; margin: 2px 0 8px; }
+.legend { display: flex; gap: 14px; font-size: 14px; color: var(--ink-2); }
+.key { display: inline-block; width: 14px; height: 0; border-top: 3px solid; vertical-align: middle; margin-right: 6px; }
 .s1 { color: var(--s1); } .s2 { color: var(--s2); }
-svg { display: block; width: 100%; height: 200px; touch-action: pan-y; }
-svg text { fill: var(--ink-2); font-size: 12px; font-variant-numeric: tabular-nums; }
-.grid { stroke: var(--grid); } .axis { stroke: var(--axis); } .cross { stroke: var(--ink-2); }
+svg { display: block; width: 100%; }
+.plot { height: 200px; touch-action: pan-y; }
+.plot text { fill: var(--ink-2); font-size: 13px; }
+.grid { stroke: var(--rule); } .axis { stroke: var(--ink-2); } .cross { stroke: var(--ink-2); }
 .line { fill: none; stroke: currentColor; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
-.dot { fill: currentColor; stroke: var(--surface); stroke-width: 2; }
+.dot { fill: currentColor; stroke: var(--page); stroke-width: 2; }
 .bar { fill: currentColor; }
-.outage { fill: var(--critical); opacity: .16; }
-.tip { position: absolute; pointer-events: none; background: var(--surface); border: 1px solid var(--border); border-radius: 8px; box-shadow: 0 4px 16px rgba(0,0,0,.18); padding: 8px 10px; font-size: 13px; white-space: nowrap; z-index: 1; }
-.tip div { color: var(--ink-2); } .tip b { color: var(--ink); margin-right: 6px; }
+.outage { fill: var(--bad); opacity: .22; }
+.tip { position: absolute; pointer-events: none; background: var(--ink); color: #f4faf8; padding: 8px 12px; font-size: 14px; white-space: nowrap; z-index: 1; }
+.tip .key { filter: brightness(1.7); } .tip b { margin-right: 6px; }
 .empty { height: 200px; display: grid; place-items: center; color: var(--ink-2); text-align: center; }
-details { margin-top: 8px; font-size: 13px; } summary { cursor: pointer; color: var(--ink-2); }
+details { margin-top: 8px; font-size: 14px; }
+summary { cursor: pointer; color: var(--ink-2); padding: 8px 0; }
 .scroll { max-height: 240px; overflow: auto; }
-table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
-th, td { text-align: right; padding: 4px 8px; border-bottom: 1px solid var(--grid); }
-th:first-child, td:first-child { text-align: left; }
-#outages { list-style: none; padding: 0; margin: 8px 0 0; }
-#outages li { padding: 6px 0; border-top: 1px solid var(--grid); }
+table { width: 100%; border-collapse: collapse; }
+th, td { text-align: right; padding: 4px 8px; border-bottom: 1px solid var(--rule); }
+th:first-child, td:first-child { text-align: left; padding-left: 0; }
+#outages { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 0 28px; margin-top: 10px; }
+#outages li { padding: 8px 0; border-top: 1px solid var(--rule); }
+#outages b { display: block; font-weight: 700; }
+@media (prefers-reduced-motion: reduce) { #charts { transition: none; } }

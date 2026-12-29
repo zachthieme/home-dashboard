@@ -5,19 +5,26 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"testing"
 	"time"
 
+	"github.com/zachthieme/home-dashboard/internal/kube"
 	"github.com/zachthieme/home-dashboard/internal/store"
 	"github.com/zachthieme/home-dashboard/internal/unifi"
 )
 
 func TestParseLinks(t *testing.T) {
-	got, err := ParseLinks("\nHubble=http://10.0.40.14:30081\n NAS = https://nas/?a=b \n")
-	if err != nil || len(got) != 2 || got[1] != (Link{"NAS", "https://nas/?a=b"}) {
+	got, err := ParseLinks("\nOld=http://10.0.40.14:30081\n[Network]\n NAS = https://nas/?a=b | storage \n[ Consoles ]\nKVM=https://kv\n")
+	want := []LinkGroup{
+		{"Links", []Link{{"Old", "http://10.0.40.14:30081", ""}}},
+		{"Network", []Link{{"NAS", "https://nas/?a=b", "storage"}}},
+		{"Consoles", []Link{{"KVM", "https://kv", ""}}},
+	}
+	if err != nil || !reflect.DeepEqual(got, want) {
 		t.Errorf("got %+v, %v", got, err)
 	}
-	for _, s := range []string{"NAS", "NAS=nas.local", "X=javascript:alert(1)", "=http://a"} {
+	for _, s := range []string{"NAS", "NAS=nas.local", "X=javascript:alert(1)", "=http://a", "[Network", "[]"} {
 		if _, err := ParseLinks(s); err == nil {
 			t.Errorf("accepted %q", s)
 		}
@@ -25,12 +32,14 @@ func TestParseLinks(t *testing.T) {
 }
 
 func TestRoutes(t *testing.T) {
-	s := New(store.New(), []Link{}, true)
+	s := New(store.New(), []LinkGroup{}, true, true)
 	s.SetGateway(time.Now(), unifi.Health{Load: store.Load{Rx: 5}}, nil)
 	s.SetGateway(time.Now(), unifi.Health{}, errors.New("gone"))
+	s.SetCluster(time.Now(), kube.Health{Pods: 5}, nil)
+	s.SetCluster(time.Now(), kube.Health{}, errors.New("gone"))
 	h := s.Handler()
 	for path, want := range map[string]int{
-		"/": 200, "/app.js": 200, "/healthz": 200, "/nope": 404,
+		"/": 200, "/app.js": 200, "/fonts/schibsted-grotesk.woff2": 200, "/healthz": 200, "/nope": 404,
 		"/api/data?range=1h": 200, "/api/data?range=7d": 200, "/api/data?range=9y": 400,
 	} {
 		w := httptest.NewRecorder()
@@ -39,9 +48,12 @@ func TestRoutes(t *testing.T) {
 			t.Errorf("%s: got %d, want %d", path, w.Code, want)
 		}
 		if path == "/api/data?range=1h" {
-			var d struct{ Gateway Gateway }
-			if err := json.Unmarshal(w.Body.Bytes(), &d); err != nil || d.Gateway.OK || d.Gateway.Rx != 5 {
-				t.Errorf("a failed poll must keep old numbers but mark them: %+v, %v", d.Gateway, err)
+			var d struct {
+				Gateway Gateway
+				Cluster Cluster
+			}
+			if err := json.Unmarshal(w.Body.Bytes(), &d); err != nil || d.Gateway.OK || d.Gateway.Rx != 5 || d.Cluster.OK || d.Cluster.Pods != 5 {
+				t.Errorf("a failed poll must keep old numbers but mark them: %+v, %v", d, err)
 			}
 		}
 	}

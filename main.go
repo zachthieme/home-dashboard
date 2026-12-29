@@ -15,6 +15,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/zachthieme/home-dashboard/internal/kube"
 	"github.com/zachthieme/home-dashboard/internal/probe"
 	"github.com/zachthieme/home-dashboard/internal/store"
 	"github.com/zachthieme/home-dashboard/internal/unifi"
@@ -25,6 +26,7 @@ const (
 	probeEvery   = 10 * time.Second
 	probeTimeout = 3 * time.Second
 	unifiEvery   = 30 * time.Second
+	kubeEvery    = 30 * time.Second
 	saveEvery    = 5 * time.Minute
 )
 
@@ -73,7 +75,14 @@ func run() error {
 		slog.Warn("UNIFI_API_KEY is not set: showing checks only, without traffic or gateway load")
 	}
 
-	srv := web.New(st, links, console != nil)
+	var cluster *kube.Client
+	if u := env("KUBE_URL", ""); u != "" {
+		cluster = kube.New(u)
+	} else if cluster, err = kube.InCluster(); err != nil {
+		slog.Warn("cluster health is off", "err", err)
+	}
+
+	srv := web.New(st, links, console != nil, cluster != nil)
 	prober := &probe.Prober{
 		Targets: strings.Fields(env("PROBE_TARGETS", "1.1.1.1:443 8.8.8.8:443 9.9.9.9:443")),
 		Gateway: env("GATEWAY_ADDR", "10.0.0.1:443"),
@@ -84,6 +93,9 @@ func run() error {
 	wg.Go(func() { prober.Run(ctx, probeEvery, st.AddRound) })
 	if console != nil {
 		wg.Go(func() { pollUnifi(ctx, console, st, srv) })
+	}
+	if cluster != nil {
+		wg.Go(func() { pollCluster(ctx, cluster, srv) })
 	}
 	if snapshot != "" {
 		wg.Go(func() { keepSaved(ctx, st, snapshot) })
@@ -139,6 +151,32 @@ func pollUnifi(ctx context.Context, c *unifi.Client, st *store.Store, srv *web.S
 				slog.Info("loaded past traffic from UniFi", "intervals", len(past), "err", err)
 			}
 		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-tick.C:
+		}
+	}
+}
+
+// pollCluster reads the cluster's health until ctx ends.
+func pollCluster(ctx context.Context, c *kube.Client, srv *web.Server) {
+	tick := time.NewTicker(kubeEvery)
+	defer tick.Stop()
+	failing := false
+	for {
+		h, err := c.Health(ctx)
+		if ctx.Err() != nil {
+			return
+		}
+		srv.SetCluster(time.Now(), h, err)
+		switch {
+		case err != nil && !failing: // log the change, not every poll
+			slog.Warn("the cluster is not answering", "err", err)
+		case err == nil && failing:
+			slog.Info("the cluster is answering again")
+		}
+		failing = err != nil
 		select {
 		case <-ctx.Done():
 			return

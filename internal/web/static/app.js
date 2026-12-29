@@ -15,6 +15,9 @@ const dayClock = t => `${t.toLocaleDateString([], { weekday: 'short', month: 'sh
 const RANGES = { '1h': 'Last hour', '6h': '6 hours', '24h': '24 hours', '7d': '7 days' };
 let range = RANGES[location.hash.slice(1)] ? location.hash.slice(1) : '24h';
 let data = null, request = 0;
+let received = 0; // when data arrived, by this browser's clock
+let lost = false; // the last request to the dashboard server failed
+const STALE = 30; // seconds without a check before the status can't be trusted; up to 26 is normal
 
 const CHARTS = [
   { title: 'Latency', sub: 'Round trip to public servers, averaged. Red bands are outages.', fmt: ms, outages: true, min: 20,
@@ -57,7 +60,7 @@ for (const c of CHARTS) {
   c.table = el('details', {}, el('summary', { textContent: 'Show as table' }),
     el('div', { className: 'scroll' }, el('table', {}, el('thead', {}, el('tr', {}, el('th', { textContent: 'Time' }), ...cols.map(s => el('th', { textContent: s.name })))), c.body)));
   c.table.addEventListener('toggle', () => fillTable(c));
-  c.card = el('article', { className: 'card' }, el('div', { className: 'head' }, el('h2', { textContent: c.title }), legend), el('p', { className: 'sub', textContent: c.sub }), c.plot, c.tip, c.table);
+  c.card = el('article', { className: 'card' }, el('div', { className: 'head' }, el('h3', { textContent: c.title }), legend), el('p', { className: 'sub', textContent: c.sub }), c.plot, c.tip, c.table);
   $('charts').append(c.card);
   new ResizeObserver(() => { if (data && c.width !== c.plot.clientWidth) draw(c); }).observe(c.plot);
 }
@@ -79,10 +82,10 @@ function draw(c) {
     return;
   }
   const ys = ticks(Math.max(c.min, ...vals)).filter(v => !c.cap || v <= c.cap), top = ys.at(-1);
-  const L = 12 + 7 * Math.max(...ys.map(v => c.fmt(v).length)), R = W - 10, T = 10, B = H - 24;
+  const L = 14 + 8 * Math.max(...ys.map(v => c.fmt(v).length)), R = W - 10, T = 10, B = H - 24;
   const t0 = pts[0].t, t1 = pts.at(-1).t + data.step;
   const x = t => L + (t - t0) / (t1 - t0) * (R - L), y = v => B - v / top * (B - T), mid = p => x(p.t + data.step / 2);
-  const root = svg('svg', { viewBox: `0 0 ${W} ${H}`, tabindex: 0, role: 'img', 'aria-label': `${c.title}, ${RANGES[range]}. Use the arrow keys to read values.` });
+  const root = svg('svg', { class: 'plot', viewBox: `0 0 ${W} ${H}`, tabindex: 0, role: 'img', 'aria-label': `${c.title}, ${RANGES[range]}. Use the arrow keys to read values.` });
 
   for (const v of ys) {
     root.append(svg('line', { class: v ? 'grid' : 'axis', x1: L, x2: R, y1: y(v), y2: y(v) }));
@@ -149,60 +152,179 @@ function draw(c) {
   if (focused) root.focus({ preventScroll: true });
 }
 
-function tile(label, value, note = '') {
-  return el('div', { className: 'tile' }, el('span', { textContent: label }), el('b', { textContent: value }), el('small', { textContent: note }));
+const ago = s => s < 1 ? 'just now' : s < 60 ? `${Math.floor(s)} second${s < 2 ? '' : 's'} ago` : `${span(s)} ago`;
+const when = t => t.toDateString() === new Date().toDateString() ? clock(t) : dayClock(t);
+const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
+const SPAN = { '1h': 3600, '6h': 21600, '24h': 86400, '7d': 604800 };
+const during = () => `last ${{ '1h': 'hour', '6h': '6 hours', '24h': '24 hours', '7d': '7 days' }[data.range]}`;
+
+// Seconds since the last internet check. The server's clock dates the check and
+// this browser's counts on from there, so the two don't need to agree.
+function age() {
+  if (!data?.status.lastCheck) return null;
+  return Math.max(0, (Date.parse(data.now) - Date.parse(data.status.lastCheck) + Date.now() - received) / 1000);
 }
+const isStale = () => lost || age() > STALE;
+
+const SPARKS = [
+  { name: 'Latency', key: 'latency', kind: 'line', min: 20, check: true, value: () => data.status.state === 'down' ? 'no answer' : ms(data.status.latency) },
+  { name: 'Failed checks', key: 'loss', kind: 'bar', min: 5, check: true, value: () => data.status.state === 'down' ? '100%' : pct(data.history.loss) },
+  { name: 'Download', key: 'rx', kind: 'area', min: 1e6, value: () => bits(data.gateway.updated ? data.gateway.rx : null) },
+  { name: 'Upload', key: 'tx', kind: 'area', min: 1e6, value: () => bits(data.gateway.updated ? data.gateway.tx : null) },
+  { name: 'Gateway CPU', key: 'cpu', kind: 'line', min: 50, value: () => pct(data.gateway.cpu) },
+];
+for (const s of SPARKS) {
+  s.number = el('b', { textContent: '–' });
+  s.box = el('div', {}, el('span', { textContent: s.name }), s.number);
+  s.svg = svg('svg', { viewBox: '0 0 1000 54', preserveAspectRatio: 'none', 'aria-hidden': 'true' });
+  s.box.append(s.svg);
+  $('sparks').append(s.box);
+}
+
+// The window ends now, not when the data was sent, so missing time shows as a gap.
+function drawSpark(s, stale) {
+  const H = 54, len = SPAN[data.range], pts = data.history.points, step = data.step;
+  const end = (Date.parse(data.now) + Date.now() - received) / 1000, x = t => Math.max(0, Math.min(1000, (t - end + len) / len * 1000));
+  const top = Math.max(s.min, ...pts.map(p => p[s.key] ?? 0)), y = v => H - v / top * (H - 2);
+  const live = pts.filter(p => p.t + step > end - len);
+  let d = '', now = '', run = [];
+  const flush = () => {
+    if (run.length && s.kind === 'line') d += `M${run.length === 1 ? [run[0], [run[0][0] + 3, run[0][1]]].join('L') : run.join('L')}`;
+    if (run.length && s.kind === 'area') d += `M${run[0][0]},${H}L${run.join('L')}L${run.at(-1)[0]},${H}Z`;
+    run = [];
+  };
+  const down = data.status.state === 'down' ? Date.parse(data.status.since) / 1000 : Infinity;
+  for (const p of live) {
+    const v = p[s.key];
+    if (v == null) { flush(); continue; }
+    if (s.kind !== 'bar') { run.push([x(Math.min(p.t + step / 2, end)).toFixed(1), y(v).toFixed(1)]); continue; }
+    if (v <= 0) continue;
+    const a = x(p.t), w = Math.max(4, x(p.t + step) - a - 1), bar = `M${Math.min(a, 1000 - w).toFixed(1)},${H}V${Math.min(H - 3, y(v)).toFixed(1)}h${w.toFixed(1)}V${H}Z`;
+    if (p.t + step > down) now += bar; else d += bar;
+  }
+  flush();
+  const parts = [svg('path', { class: `spark-${s.kind}`, d }), svg('path', { class: 'spark-now', d: now })];
+  if (stale && data.status.lastCheck) {
+    const from = x(end - age());
+    if (from < 1000) parts.push(svg('rect', { class: 'gap', x: from, y: 0, width: 1000 - from, height: H }));
+  }
+  s.svg.replaceChildren(...parts);
+}
+
+// Runs every second, so an old answer can't stay on screen as if it were current.
+function renderStatus() {
+  if (!data) return;
+  const { status } = data, s = age(), stale = isStale(), state = stale ? 'stale' : status.state;
+  const at = s == null ? null : new Date(Date.now() - s * 1000);
+  const title = { stale: 'No data', up: 'Online', down: 'Offline', unknown: status.lastCheck ? 'Can’t tell' : 'Checking' }[state];
+  if ($('state').textContent !== title) $('state').textContent = title;
+  $('hero').className = `band ${state === 'unknown' && !status.lastCheck ? '' : state}`;
+  let text = at ? `Last data ${ago(s)}` : 'Waiting for the first check';
+  if (stale && at) text = `Last data at ${when(at)}, ${ago(s)}. ${{ up: 'It was online then.', down: 'It was offline then.', unknown: '' }[status.state]}`;
+  else if (state === 'down') text += '. Internet is down.';
+  else if (state === 'unknown' && at) text += '. The gateway isn’t answering.';
+  $('updated').textContent = text;
+  // A tab in the background doesn't load, so its title makes no claim once it's old.
+  const icon = { up: '✓', down: '✕' }[state] || '?';
+  document.title = stale && document.hidden ? 'Home network' : `${icon} Home network`;
+  if (stale !== renderStatus.stale) { renderStatus.stale = stale; renderCluster(); }
+  if (stale || renderStatus.drawn !== data) { renderStatus.drawn = data; for (const p of SPARKS) drawSpark(p, stale); }
+}
+
+function renderCluster() {
+  const c = data.cluster, stale = isStale() || !c.ok;
+  $('cluster').hidden = !c.configured;
+  if (!c.configured) return;
+  $('cluster').classList.toggle('stale', stale);
+  if (!c.updated) { $('cluster-title').textContent = c.ok || !data.status.lastCheck ? 'Reading the cluster' : 'The cluster isn’t answering'; $('nodes').replaceChildren(); return; }
+  const up = c.nodes.filter(n => n.ready).length, all = c.nodes.length;
+  const nodes = up === all ? `${stale ? '' : 'All '}${plural(all, 'node')} ready` : `${up} of ${plural(all, 'node')} ready`;
+  const pods = c.podsReady === c.pods ? `${plural(c.pods, 'pod')} running` : `${c.podsReady} of ${plural(c.pods, 'pod')} running`;
+  $('cluster-title').textContent = `${stale ? `At ${when(new Date(c.updated))}: ` : ''}${nodes}, ${pods}`;
+  // Every node here is called talos-something, so the shared start says nothing.
+  const first = all > 1 ? c.nodes[0].name.slice(0, c.nodes[0].name.indexOf('-') + 1) : '';
+  const cut = c.nodes.every(n => n.name.startsWith(first)) ? first.length : 0;
+  const meter = (name, cls, v) => {
+    const g = svg('svg', { viewBox: '0 0 100 12', preserveAspectRatio: 'none', 'aria-hidden': 'true' });
+    g.append(svg('rect', { class: cls, width: Math.min(100, v ?? 0), height: 12 }));
+    return [g, `${name} ${v == null ? '–' : `${Math.round(v)}%`}`];
+  };
+  $('nodes').replaceChildren(...c.nodes.map(n => el('div', {}, el('b', { textContent: n.name.slice(cut) }),
+    n.ready ? (n.controlPlane ? 'control plane' : 'worker') : el('span', { className: 'bad', textContent: 'not ready' }),
+    ...meter('CPU', 'cpu', n.cpu), ...meter('Memory', 'mem', n.mem))));
+}
+
+function closeMenus(except) {
+  for (const b of $('links').querySelectorAll('button')) if (b !== except) { b.ariaExpanded = 'false'; b.nextElementSibling.hidden = true; }
+}
+function renderLinks() {
+  const shown = JSON.stringify(data.links);
+  if ($('links').dataset.shown === shown) return;
+  $('links').dataset.shown = shown;
+  $('links').hidden = !data.links.length;
+  $('links').replaceChildren(...data.links.map(g => {
+    const list = el('ul', { hidden: true }, ...g.links.map(l => el('li', {}, el('a', { href: l.url }, l.name, el('small', { textContent: l.note || '' })))));
+    const button = el('button', { type: 'button', textContent: g.name, ariaExpanded: 'false', onclick: () => {
+      closeMenus(button);
+      list.hidden = !list.hidden; button.ariaExpanded = String(!list.hidden);
+      list.style.left = ''; // then pull it back in if it runs off a narrow screen
+      const over = list.getBoundingClientRect().right + 8 - document.documentElement.clientWidth;
+      if (over > 0) list.style.left = `${-16 - over}px`;
+    } });
+    return el('div', { className: 'menu' }, button, list);
+  }));
+}
+document.addEventListener('pointerdown', e => { if (!$('links').contains(e.target)) closeMenus(); });
+$('links').addEventListener('focusout', e => { if (e.relatedTarget && !$('links').contains(e.relatedTarget)) closeMenus(); });
+$('links').addEventListener('keydown', e => {
+  if (e.key !== 'Escape') return;
+  const open = $('links').querySelector('button[aria-expanded=true]');
+  closeMenus(); open?.focus();
+});
 
 function render() {
   const { status, gateway: g, history: h } = data, now = Date.parse(data.now);
-  const since = status.since ? Date.parse(status.since) : 0;
-  $('state').textContent = { up: 'Online', down: 'Offline', unknown: status.lastCheck ? 'Can’t tell' : 'Checking…' }[status.state];
-  $('state-icon').className = status.state;
-  $('state-icon').textContent = { up: '✓', down: '✕', unknown: '?' }[status.state];
-  $('state-detail').textContent = status.state === 'unknown'
-    ? (status.lastCheck ? 'The dashboard can’t reach the gateway either, so the fault is inside the network.' : 'First check is running.')
-    : `for ${span((now - since) / 1000)}, since ${dayClock(new Date(since))}`;
-  document.title = `${{ up: '✓', down: '✕', unknown: '?' }[status.state]} Home network`;
+  renderLinks(); renderStatus(); renderCluster();
+  for (const s of SPARKS) {
+    s.number.textContent = s.value();
+    s.box.className = s.check ? (status.state === 'down' ? 'bad' : '') : (g.updated && !g.ok ? 'old' : '');
+  }
+  const last = h.outages[0], label = during();
+  const lasted = o => span(((o.end ? Date.parse(o.end) : now) - Date.parse(o.start)) / 1000);
+  $('summary').textContent = `${label[0].toUpperCase()}${label.slice(1)}. ${!last ? 'No outages.' : !last.end ? `${plural(h.outages.length, 'outage')}, including this one.`
+    : `${plural(h.outages.length, 'outage')}, the latest ${when(new Date(last.start))} for ${lasted(last)}.`}`;
 
-  const label = RANGES[range].toLowerCase().replace(/^(\d)/, 'last $1');
-  const tiles = [tile('Latency', ms(status.latency), 'last check'), tile('Uptime', uptime(h.uptime), label), tile('Failed checks', pct(h.loss), label)];
+  const fact = (name, value, note) => el('div', {}, el('dt', { textContent: name }), el('dd', {}, value, el('small', { textContent: note })));
+  const read = g.ok ? 'now' : g.updated ? `at ${when(new Date(g.updated))}` : '';
+  const facts = [fact('Uptime', uptime(h.uptime), label)];
   if (g.updated) {
-    const age = g.ok ? 'now' : `stale, from ${clock(new Date(g.updated))}`;
-    tiles.push(tile('Download', bits(g.rx), age), tile('Upload', bits(g.tx), age));
-    if (g.cpu != null) tiles.push(tile('Gateway CPU', pct(g.cpu), `memory ${pct(g.mem)}`));
-    tiles.push(tile('Clients', String(g.clients), age));
-    if (g.speedTest) tiles.push(tile('Speed test', `${Math.round(g.speedTest.down)} / ${Math.round(g.speedTest.up)}`, `Mbps down / up, ${dayClock(new Date(g.speedTest.at))}`));
+    facts.push(fact('Devices', String(g.clients), read));
+    if (g.mem != null) facts.push(fact('Gateway memory', pct(g.mem), read));
+    if (g.speedTest) facts.push(fact('Speed test', `${Math.round(g.speedTest.down)} / ${Math.round(g.speedTest.up)} Mbps`, `down / up, ${when(new Date(g.speedTest.at))}`));
   }
-  $('tiles').replaceChildren(...tiles);
-
-  const links = JSON.stringify(data.links);
-  if ($('links').dataset.shown !== links) {
-    $('links').dataset.shown = links;
-    $('links').replaceChildren(...data.links.map(l => el('a', { href: l.url, textContent: l.name })));
-  }
-  notice(g.configured && !g.ok ? 'UniFi isn’t answering, so traffic and gateway load are out of date. The internet checks still work.' : '');
-  $('outages').replaceChildren(...(h.outages.length ? h.outages.map(o => {
-    const a = Date.parse(o.start), b = o.end ? Date.parse(o.end) : now;
-    return el('li', { textContent: `${dayClock(new Date(a))}: ${span((b - a) / 1000)}${o.end ? '' : ' so far'}` });
-  }) : [el('li', { textContent: 'None recorded in this time range.' })]));
+  $('facts').replaceChildren(...facts);
+  notice(g.configured && g.updated && !g.ok ? `UniFi isn’t answering. Traffic and gateway numbers are from ${when(new Date(g.updated))}.` : '');
+  $('outages').replaceChildren(...(h.outages.length ? h.outages.map(o =>
+    el('li', {}, el('b', { textContent: dayClock(new Date(o.start)) }), `${lasted(o)}${o.end ? '' : ' so far'}`))
+    : [el('li', { textContent: 'None recorded in this time range.' })]));
   CHARTS.forEach(draw);
 }
 
 function notice(text) { if ($('notice').textContent !== text) $('notice').textContent = text; $('notice').hidden = !text; }
 
 async function load() {
-  const id = ++request;
+  const id = ++request, asked = range;
   try {
-    const res = await fetch(`api/data?range=${range}`, { signal: AbortSignal.timeout(8000) });
+    const res = await fetch(`api/data?range=${asked}`, { signal: AbortSignal.timeout(8000) });
     if (!res.ok) throw new Error(res.status);
     const next = await res.json();
     if (id !== request) return; // a newer range was picked meanwhile
-    data = next; render();
+    data = Object.assign(next, { range: asked }); received = Date.now(); lost = false; render();
   } catch {
     if (id !== request) return;
-    notice('Lost contact with the dashboard server. Numbers below may be out of date.');
-    $('state').textContent = 'No data'; $('state-icon').className = 'unknown'; $('state-icon').textContent = '?';
-    $('state-detail').textContent = 'Trying again every 10 seconds.'; document.title = '? Home network';
+    lost = true;
+    if (data) renderStatus();
+    else { $('state').textContent = 'No data'; $('hero').className = 'band stale'; $('updated').textContent = 'The dashboard server isn’t answering. Trying again every 10 seconds.'; document.title = '? Home network'; }
   }
   $('charts').classList.remove('loading');
 }
@@ -213,5 +335,6 @@ for (const r in RANGES) $('ranges').append(el('button', { type: 'button', textCo
   $('charts').classList.add('loading'); load();
 } }));
 load();
+setInterval(renderStatus, 1000);
 setInterval(() => { if (!document.hidden) load(); }, 10000);
-document.addEventListener('visibilitychange', () => { if (!document.hidden) load(); });
+document.addEventListener('visibilitychange', () => { if (!document.hidden) { renderStatus(); load(); } });

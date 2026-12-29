@@ -1,6 +1,6 @@
 # home-dashboard
 
-One page that shows whether the home internet is up, with up to 7 days of latency, failed checks, traffic and gateway load, plus links to other home services. One Go binary with no dependencies.
+One page that shows whether the home internet is up, with up to 7 days of latency, failed checks, traffic and gateway load, the health of the Kubernetes cluster, and links to other home services. It says how old its data is, and stops saying "Online" when that data is out of date. One Go binary with no dependencies.
 
 ## Where the data comes from
 
@@ -8,6 +8,7 @@ One page that shows whether the home internet is up, with up to 7 days of latenc
 |---|---|
 | Up/down, latency, failed checks | The dashboard connects to three public servers every 10 seconds. This needs nothing from UniFi. |
 | Traffic, gateway CPU and memory, clients, last speed test | The UDM's Network app, every 30 seconds, using an API key |
+| Nodes, pods, node CPU and memory | The Kubernetes API, every 30 seconds, read-only. CPU and memory need metrics-server. |
 | Past traffic at startup | The UDM's own 5-minute and hourly history. **Doesn't work on UniFi Network 11.x**, see below. |
 
 - **Outage:** every server fails twice in a row while the gateway still answers. If the gateway doesn't answer either, the page says "Can't tell", because the fault is inside the network.
@@ -19,7 +20,8 @@ One page that shows whether the home internet is up, with up to 7 days of latenc
 
 | Variable | Default | |
 |---|---|---|
-| `LINKS` | none | One `Name=URL` per line |
+| `LINKS` | none | One `Name=URL` per line, optionally followed by ` \| ` and a short note. A `[Group]` line starts a new menu. |
+| `KUBE_URL` | none | A Kubernetes API that needs no login, such as `kubectl proxy`. Inside a cluster, leave it out: the pod's service account is used, and needs to `list` nodes, pods and `nodes.metrics.k8s.io`. |
 | `UNIFI_API_KEY` | none | Without it, only the internet checks run |
 | `UNIFI_URL`, `UNIFI_SITE` | `https://10.0.0.1`, `default` | |
 | `UNIFI_CERT_SHA256` | none | Fingerprint of the UDM's certificate. Without it the certificate isn't checked. |

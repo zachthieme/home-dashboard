@@ -5,25 +5,32 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Home network</title>
 <link rel="icon" href="icon.svg">
+<link rel="preload" href="fonts/schibsted-grotesk.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="style.css">
 <script src="app.js" defer></script>
 </head>
 <body>
+<nav id="links" class="band" aria-label="Tools"></nav>
+<header id="hero" class="band">
+  <h1 id="state" aria-live="polite">Loading</h1>
+  <p id="updated"></p>
+  <div id="sparks"></div>
+  <p id="summary"></p>
+</header>
 <main>
-  <header>
-    <h1>Home network</h1>
-    <nav id="links" aria-label="Shortcuts"></nav>
-  </header>
-  <p id="notice" role="status" hidden></p>
-  <section id="hero" aria-live="polite">
-    <span id="state-icon" aria-hidden="true"></span>
-    <div><strong id="state">Loading…</strong><span id="state-detail"></span></div>
+  <p id="notice" class="band" role="status" hidden></p>
+  <section id="cluster" class="band" hidden>
+    <h2 id="cluster-title"></h2>
+    <div id="nodes"></div>
   </section>
-  <section id="tiles" aria-label="Right now"></section>
-  <div id="ranges" role="group" aria-label="Time range"></div>
-  <section id="charts"></section>
-  <section class="card">
-    <h2>Outages</h2>
+  <section id="history" class="band">
+    <div class="head">
+      <h2>History</h2>
+      <div id="ranges" role="group" aria-label="Time range"></div>
+    </div>
+    <dl id="facts"></dl>
+    <div id="charts"></div>
+    <h3>Outages</h3>
     <ul id="outages"></ul>
   </section>
 </main>
