@@ -4,15 +4,18 @@ package web
 import (
 	"embed"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io/fs"
 	"log/slog"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/zachthieme/home-dashboard/internal/github"
 	"github.com/zachthieme/home-dashboard/internal/kube"
 	"github.com/zachthieme/home-dashboard/internal/store"
 	"github.com/zachthieme/home-dashboard/internal/unifi"
@@ -87,6 +90,24 @@ type Cluster struct {
 	kube.Health
 }
 
+// Repo is one repository's open issues.
+type Repo struct {
+	Name    string    `json:"name"` // "owner/name"
+	OK      bool      `json:"ok"`
+	Refused bool      `json:"refused"` // the token can't see it
+	Updated time.Time `json:"updated,omitzero"`
+	github.Issues
+}
+
+// Activity is someone's contribution graph.
+type Activity struct {
+	Login   string    `json:"login"` // empty when none is configured
+	OK      bool      `json:"ok"`
+	Refused bool      `json:"refused"`
+	Updated time.Time `json:"updated,omitzero"`
+	github.Contributions
+}
+
 // Server holds what the page shows.
 type Server struct {
 	store *store.Store
@@ -95,12 +116,35 @@ type Server struct {
 	mu      sync.Mutex
 	gw      Gateway
 	cluster Cluster
+	repos   []Repo
+	act     Activity
 }
 
 // New returns a server. gateway and cluster say whether a UniFi console and a
-// Kubernetes cluster are configured.
-func New(st *store.Store, links []LinkGroup, gateway, cluster bool) *Server {
-	return &Server{store: st, links: links, gw: Gateway{Configured: gateway}, cluster: Cluster{Configured: cluster}}
+// Kubernetes cluster are configured; repos are the ones to show issues of,
+// and login is whose contributions to show, if anyone's.
+func New(st *store.Store, links []LinkGroup, gateway, cluster bool, repos []string, login string) *Server {
+	s := &Server{store: st, links: links, gw: Gateway{Configured: gateway}, cluster: Cluster{Configured: cluster}, repos: []Repo{}, act: Activity{Login: login}}
+	for _, r := range repos {
+		s.repos = append(s.repos, Repo{Name: r})
+	}
+	return s
+}
+
+// SetIssues records a repository's open issues, or that reading them failed.
+func (s *Server) SetIssues(at time.Time, repo string, found github.Issues, err error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for i := range s.repos {
+		r := &s.repos[i]
+		switch {
+		case r.Name != repo:
+		case err != nil: // keep the old list; the page says how old it is
+			r.OK, r.Refused = false, errors.Is(err, github.ErrRefused)
+		default:
+			*r = Repo{Name: repo, OK: true, Updated: at, Issues: found}
+		}
+	}
 }
 
 // SetCluster records a cluster reading, or that one failed.
@@ -131,6 +175,17 @@ func (s *Server) SetGateway(at time.Time, h unifi.Health, err error) {
 	}
 }
 
+// SetContributions records a contribution graph, or that reading it failed.
+func (s *Server) SetContributions(at time.Time, found github.Contributions, err error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err != nil { // keep the old graph; the page says how old it is
+		s.act.OK, s.act.Refused = false, errors.Is(err, github.ErrRefused)
+		return
+	}
+	s.act = Activity{Login: s.act.Login, OK: true, Updated: at, Contributions: found}
+}
+
 var ranges = map[string]struct{ span, step time.Duration }{
 	"1h":  {time.Hour, time.Minute},
 	"6h":  {6 * time.Hour, 2 * time.Minute},
@@ -146,19 +201,21 @@ func (s *Server) data(w http.ResponseWriter, r *http.Request) {
 	}
 	now := time.Now()
 	s.mu.Lock()
-	gw, cluster := s.gw, s.cluster
+	gw, cluster, repos, act := s.gw, s.cluster, slices.Clone(s.repos), s.act
 	s.mu.Unlock()
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
 	err := json.NewEncoder(w).Encode(struct {
-		Now     time.Time     `json:"now"`
-		Step    int           `json:"step"` // seconds
-		Status  store.Status  `json:"status"`
-		Gateway Gateway       `json:"gateway"`
-		Cluster Cluster       `json:"cluster"`
-		History store.History `json:"history"`
-		Links   []LinkGroup   `json:"links"`
-	}{now, int(rg.step.Seconds()), s.store.Status(), gw, cluster, s.store.History(now, rg.span, rg.step), s.links})
+		Now      time.Time     `json:"now"`
+		Step     int           `json:"step"` // seconds
+		Status   store.Status  `json:"status"`
+		Gateway  Gateway       `json:"gateway"`
+		Cluster  Cluster       `json:"cluster"`
+		History  store.History `json:"history"`
+		Links    []LinkGroup   `json:"links"`
+		Repos    []Repo        `json:"repos"`
+		Activity Activity      `json:"activity"`
+	}{now, int(rg.step.Seconds()), s.store.Status(), gw, cluster, s.store.History(now, rg.span, rg.step), s.links, repos, act})
 	if err != nil {
 		slog.Debug("send data", "err", err)
 	}

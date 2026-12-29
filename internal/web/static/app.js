@@ -249,7 +249,7 @@ function renderStatus() {
   // A tab in the background doesn't load, so its title makes no claim once it's old.
   const icon = { up: '✓', down: '✕' }[state] || '?';
   document.title = stale && document.hidden ? 'Home network' : `${icon} Home network`;
-  if (stale !== renderStatus.stale) { renderStatus.stale = stale; renderCluster(); renderOverview(); }
+  if (stale !== renderStatus.stale) { renderStatus.stale = stale; renderCluster(); renderOverview(); renderActivity(); renderIssues(); }
   if (stale || renderStatus.drawn !== data) { renderStatus.drawn = data; for (const p of SPARKS) drawSpark(p, stale); }
 }
 
@@ -282,6 +282,96 @@ function renderCluster() {
     return [box];
   };
   $('nodes').replaceChildren(...group('Control plane', c.nodes.filter(n => n.controlPlane)), ...group('Workers', c.nodes.filter(n => !n.controlPlane)));
+}
+
+const githubTrouble = r => r.refused ? 'GitHub refused. Check the dashboard’s token.' : 'GitHub isn’t answering.';
+// What to say about a reading from GitHub that is missing or old.
+const githubNote = r => !r.updated ? (r.refused ? githubTrouble(r) : 'Waiting for GitHub.') : r.ok && !lost ? '' : `From ${when(new Date(r.updated))}. ${lost ? '' : githubTrouble(r)}`;
+
+// One square per day and one column per week, as on a GitHub profile. A narrow
+// screen gets fewer weeks rather than tiny squares.
+function renderActivity() {
+  const a = data.activity, W = $('squares').clientWidth, shown = JSON.stringify([a, lost, W]);
+  if (renderActivity.shown === shown) return;
+  renderActivity.shown = shown;
+  $('activity').hidden = !a.login;
+  if (!a.login) return;
+  const note = githubNote(a);
+  $('activity-key').replaceChildren(note);
+  if (!a.updated || !a.days.length) { $('activity-sum').textContent = ''; $('squares').replaceChildren(); return; }
+  if (!W) { renderActivity.shown = null; return requestAnimationFrame(renderActivity); } // was hidden until now
+  const L = 34, T = 20, day = d => new Date(`${d.date}T12:00`), offset = day(a.days[0]).getDay();
+  const all = Math.ceil((a.days.length + offset) / 7), weeks = Math.min(all, Math.floor((W - L) / 13)), size = Math.min(22, (W - L) / weeks);
+  const root = svg('svg', { viewBox: `0 0 ${W} ${T + size * 7}`, height: T + size * 7, role: 'img' });
+  const text = (str, at) => { const t = svg('text', at); t.textContent = str; root.append(t); };
+  for (const [i, name] of [[1, 'Mon'], [3, 'Wed'], [5, 'Fri']]) text(name, { x: 0, y: T + size * (i + .5) + 4 });
+  const seen = []; let month = null, free = 0;
+  a.days.forEach((d, i) => {
+    const at = i + offset, col = Math.floor(at / 7) - (all - weeks), row = at % 7, date = day(d);
+    if (col < 0) return;
+    seen.push(d);
+    if (date.getMonth() !== month) {
+      const x = L + (col + (row && month != null ? 1 : 0)) * size; // the first full week of the month
+      if (x >= free && x < W - 26 && (month != null || date.getDate() < 15)) { text(date.toLocaleDateString([], { month: 'short' }), { x, y: 12 }); free = x + 34; }
+      month = date.getMonth();
+    }
+    const box = svg('rect', { class: `level${d.level}`, x: L + col * size + 1, y: T + row * size + 1, width: size - 3, height: size - 3 }), tip = svg('title');
+    tip.textContent = `${plural(d.count, 'contribution')}, ${date.toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' })}`;
+    box.append(tip); root.append(box);
+  });
+  const most = seen.reduce((m, d) => d.count > m.count ? d : m), total = weeks === all ? a.total : seen.reduce((n, d) => n + d.count, 0);
+  $('activity-sum').replaceChildren(el('b', { textContent: total.toLocaleString() }), ` in the last ${weeks === all ? 'year' : `${weeks} weeks`}, ${seen.at(-1).count.toLocaleString()} today`);
+  root.setAttribute('aria-label', `${total} contributions in ${weeks} weeks, most on ${day(most).toLocaleDateString()}: ${most.count}`);
+  $('squares').replaceChildren(root);
+  const swatch = n => { const s = svg('svg', { viewBox: '0 0 12 12' }); s.append(svg('rect', { class: `level${n}`, width: 12, height: 12 })); return s; };
+  $('activity-key').replaceChildren(el('span', { textContent: note || `Busiest day: ${most.count.toLocaleString()} on ${day(most).toLocaleDateString([], { month: 'long', day: 'numeric' })}` }), el('span', {}, 'Less', ...[0, 1, 2, 3, 4].map(swatch), 'More'));
+}
+new ResizeObserver(() => { if (data) renderActivity(); }).observe($('squares'));
+
+// These labels say what kind of issue it is, not which part of the lab it's in.
+const KINDS = new Set(['accessibility', 'bug', 'documentation', 'duplicate', 'enhancement', 'good first issue', 'help wanted', 'invalid', 'next', 'question', 'security', 'wontfix']);
+const area = i => { const l = i.labels.find(l => !KINDS.has(l)); return l ? l[0].toUpperCase() + l.slice(1) : 'Other'; };
+const picked = {}; // which area of each repo is open: a name, "all" or nothing
+
+function renderIssues() {
+  const shown = JSON.stringify([data.repos, lost, picked, new Date().toDateString()]);
+  if (renderIssues.shown === shown) return; // so a reload doesn't move keyboard focus
+  renderIssues.shown = shown;
+  const focus = document.activeElement?.dataset.pick;
+  $('issues').hidden = !data.repos.length;
+  $('repos').replaceChildren(...data.repos.map(repoSection));
+  if (focus) [...$('repos').querySelectorAll('button')].find(b => b.dataset.pick === focus)?.focus({ preventScroll: true });
+}
+
+function issueItem(i) {
+  const due = i.due && new Date(`${i.due}T12:00`), late = due && due < new Date().setHours(0, 0, 0, 0);
+  const about = [`#${i.number}`, ...i.labels.filter(l => l !== 'next')].join(', ');
+  return el('li', {}, el('a', { href: i.url, textContent: i.title }), el('small', {}, due ? el('b', { className: late ? 'bad' : '', textContent: `${late ? 'Was due' : 'Due'} ${due.toLocaleDateString([], { month: 'short', day: 'numeric' })}. ` }) : '', about));
+}
+
+function repoSection(r) {
+  const open = r.open || [], note = githubNote(r);
+  const head = el('h3', {}, el('a', { href: `https://github.com/${r.name}/issues`, textContent: r.name.split('/')[1] }),
+    el('span', { textContent: !r.updated ? '' : open.length ? `${open.length}${r.more ? '+' : ''} open` : 'No open issues' }));
+  const box = el('section', {}, head, note ? el('p', { textContent: note }) : '');
+  if (!open.length) return box;
+
+  const areas = Object.entries(Object.groupBy(open, area)).sort((a, b) => (a[0] === 'Other') - (b[0] === 'Other') || b[1].length - a[1].length);
+  const pick = name => () => { picked[r.name] = picked[r.name] === name ? undefined : name; renderIssues(); };
+  const button = (name, ...kids) => { const b = el('button', { type: 'button', ariaExpanded: String(picked[r.name] === name), onclick: pick(name) }, ...kids); b.dataset.pick = `${r.name} ${name}`; return b; };
+  const parts = areas.map(([name, list], n) => {
+    const b = button(name, el('i', { className: `part${Math.min(n, 4)}` }), el('span', {}, `${name} `, el('b', { textContent: list.length })));
+    b.style.flexGrow = list.length;
+    return b;
+  });
+
+  const marked = open.filter(i => i.due || i.labels.includes('next')).sort((a, b) => (a.due || '9').localeCompare(b.due || '9'));
+  const top = (marked.length ? marked : open).slice(0, 3);
+  box.append(el('div', { className: 'parts' }, ...parts), el('div', { className: 'next' }, el('h4', { textContent: marked.length ? 'Next' : 'Newest' }), el('ul', {}, ...top.map(issueItem))));
+  const now = picked[r.name], list = now === 'all' ? open : areas.find(([name]) => name === now)?.[1];
+  if (open.length > top.length) box.append(button('all', now === 'all' ? 'Hide all' : `Show all ${open.length}`));
+  if (list) box.append(el('h4', { textContent: now === 'all' ? 'All open issues' : now }), el('ul', { className: 'found' }, ...list.map(issueItem)));
+  return box;
 }
 
 function closeMenus(except) {
@@ -350,7 +440,7 @@ function renderOverview() {
 
 function render() {
   const { status, gateway: g, history: h } = data;
-  renderLinks(); renderStatus(); renderCluster();
+  renderLinks(); renderStatus(); renderCluster(); renderActivity(); renderIssues();
   for (const s of SPARKS) {
     s.number.textContent = s.value();
     s.box.className = s.check ? (status.state === 'down' ? 'bad' : '') : (g.updated && !g.ok ? 'old' : '');

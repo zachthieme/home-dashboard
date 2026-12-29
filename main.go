@@ -15,6 +15,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/zachthieme/home-dashboard/internal/github"
 	"github.com/zachthieme/home-dashboard/internal/keep"
 	"github.com/zachthieme/home-dashboard/internal/kube"
 	"github.com/zachthieme/home-dashboard/internal/probe"
@@ -28,6 +29,7 @@ const (
 	probeTimeout = 3 * time.Second
 	unifiEvery   = 30 * time.Second
 	kubeEvery    = 30 * time.Second
+	githubEvery  = 5 * time.Minute
 	saveEvery    = 15 * time.Minute
 	loadRetry    = 10 * time.Second
 )
@@ -54,6 +56,11 @@ func run() error {
 	if err != nil {
 		return fmt.Errorf("read LINKS: %w", err)
 	}
+	repos, err := github.ParseRepos(os.Getenv("GITHUB_REPOS"))
+	if err != nil {
+		return fmt.Errorf("read GITHUB_REPOS: %w", err)
+	}
+	login := env("GITHUB_USER", "")
 	st := store.New()
 
 	var console *unifi.Client
@@ -92,7 +99,7 @@ func run() error {
 		keeper.Copies = append(keeper.Copies, keep.File(filepath.Join(dir, "history.json")))
 	}
 
-	srv := web.New(st, links, console != nil, cluster != nil)
+	srv := web.New(st, links, console != nil, cluster != nil, repos, login)
 	prober := &probe.Prober{
 		Targets: strings.Fields(env("PROBE_TARGETS", "1.1.1.1:443 8.8.8.8:443 9.9.9.9:443")),
 		Gateway: env("GATEWAY_ADDR", "10.0.0.1:443"),
@@ -106,6 +113,25 @@ func run() error {
 	}
 	if cluster != nil {
 		wg.Go(func() { pollCluster(ctx, cluster, srv) })
+	}
+	gh := github.New(env("GITHUB_API_URL", "https://api.github.com"), env("GITHUB_TOKEN", ""))
+	for _, repo := range repos {
+		wg.Go(func() {
+			pollGitHub(ctx, repo, func() error {
+				found, err := gh.Issues(ctx, repo)
+				srv.SetIssues(time.Now(), repo, found, err)
+				return err
+			})
+		})
+	}
+	if login != "" {
+		wg.Go(func() {
+			pollGitHub(ctx, "contributions", func() error {
+				found, err := gh.Contributions(ctx, login)
+				srv.SetContributions(time.Now(), found, err)
+				return err
+			})
+		})
 	}
 	if len(keeper.Copies) > 0 {
 		wg.Go(func() { keeper.Run(ctx) })
@@ -185,6 +211,31 @@ func pollCluster(ctx context.Context, c *kube.Client, srv *web.Server) {
 			slog.Warn("the cluster is not answering", "err", err)
 		case err == nil && failing:
 			slog.Info("the cluster is answering again")
+		}
+		failing = err != nil
+		select {
+		case <-ctx.Done():
+			return
+		case <-tick.C:
+		}
+	}
+}
+
+// pollGitHub calls read, which stores what it finds, until ctx ends.
+func pollGitHub(ctx context.Context, what string, read func() error) {
+	tick := time.NewTicker(githubEvery)
+	defer tick.Stop()
+	failing := false
+	for {
+		err := read()
+		if ctx.Err() != nil {
+			return
+		}
+		switch {
+		case err != nil && !failing: // log the change, not every poll
+			slog.Warn("can't read from GitHub", "err", err)
+		case err == nil && failing:
+			slog.Info("reading from GitHub again", "what", what)
 		}
 		failing = err != nil
 		select {

@@ -1,6 +1,6 @@
 # home-dashboard
 
-One page that shows whether the home internet is up, with up to 7 days of latency, failed checks, traffic and gateway load, the health of the Kubernetes cluster, and links to other home services. It says how old its data is, and stops saying "Online" when that data is out of date. One Go binary with no dependencies.
+One page that shows whether the home internet is up, with up to 7 days of latency, failed checks, traffic and gateway load, the health of the Kubernetes cluster, open GitHub issues, and links to other home services. It says how old its data is, and stops saying "Online" when that data is out of date. One Go binary with no dependencies.
 
 ## Where the data comes from
 
@@ -9,6 +9,7 @@ One page that shows whether the home internet is up, with up to 7 days of latenc
 | Up/down, latency, failed checks | The dashboard connects to three public servers every 10 seconds. This needs nothing from UniFi. |
 | Traffic, gateway CPU and memory, clients, last speed test | The UDM's Network app, every 30 seconds, using an API key |
 | Nodes, pods, node CPU and memory | The Kubernetes API, every 30 seconds, read-only. CPU and memory need metrics-server. |
+| Open issues, contribution graph | GitHub, every 5 minutes, using a token |
 | Past traffic at startup | The UDM's own 5-minute and hourly history. **Doesn't work on UniFi Network 11.x**, see below. |
 
 - **Outage:** every server fails twice in a row while the gateway still answers. If the gateway doesn't answer either, the page says "Can't tell", because the fault is inside the network.
@@ -25,6 +26,9 @@ One page that shows whether the home internet is up, with up to 7 days of latenc
 | `UNIFI_API_KEY` | none | Without it, only the internet checks run |
 | `UNIFI_URL`, `UNIFI_SITE` | `https://10.0.0.1`, `default` | |
 | `UNIFI_CERT_SHA256` | none | Fingerprint of the UDM's certificate. Without it the certificate isn't checked. |
+| `GITHUB_REPOS` | none | Repos to list open issues for, as `owner/name`, separated by spaces. Each gets its own section. "Next" lists issues labelled `next` or in a milestone with a due date; without any, it lists the newest. |
+| `GITHUB_USER` | none | Whose contribution graph to show. This needs `GITHUB_TOKEN`. |
+| `GITHUB_TOKEN` | none | Needed for private repos: a fine-grained token with only `Issues: read` on them |
 | `PROBE_TARGETS` | `1.1.1.1:443 8.8.8.8:443 9.9.9.9:443` | Separated by spaces |
 | `GATEWAY_ADDR` | `10.0.0.1:443` | |
 | `HISTORY_CONFIGMAP` | none | `namespace/name` of a ConfigMap to keep history in. It must exist, and the service account needs `get` and `patch` on it. |
