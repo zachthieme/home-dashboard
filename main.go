@@ -15,6 +15,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/zachthieme/home-dashboard/internal/keep"
 	"github.com/zachthieme/home-dashboard/internal/kube"
 	"github.com/zachthieme/home-dashboard/internal/probe"
 	"github.com/zachthieme/home-dashboard/internal/store"
@@ -27,7 +28,8 @@ const (
 	probeTimeout = 3 * time.Second
 	unifiEvery   = 30 * time.Second
 	kubeEvery    = 30 * time.Second
-	saveEvery    = 5 * time.Minute
+	saveEvery    = 15 * time.Minute
+	loadRetry    = 10 * time.Second
 )
 
 func env(key, fallback string) string {
@@ -53,13 +55,6 @@ func run() error {
 		return fmt.Errorf("read LINKS: %w", err)
 	}
 	st := store.New()
-	snapshot := ""
-	if dir := env("DATA_DIR", ""); dir != "" {
-		snapshot = filepath.Join(dir, "history.json")
-		if err := st.Restore(snapshot, time.Now()); err != nil {
-			slog.Warn("starting with empty history", "err", err)
-		}
-	}
 
 	var console *unifi.Client
 	if key := env("UNIFI_API_KEY", ""); key != "" {
@@ -82,6 +77,21 @@ func run() error {
 		slog.Warn("cluster health is off", "err", err)
 	}
 
+	keeper := &keep.Keeper{Store: st, Every: saveEvery, Retry: loadRetry}
+	if name := env("HISTORY_CONFIGMAP", ""); name != "" {
+		if cluster == nil {
+			return errors.New("HISTORY_CONFIGMAP is set, but there is no cluster to read it from")
+		}
+		cm, err := cluster.ConfigMap(name)
+		if err != nil {
+			return err
+		}
+		keeper.Copies = append(keeper.Copies, cm)
+	}
+	if dir := env("DATA_DIR", ""); dir != "" {
+		keeper.Copies = append(keeper.Copies, keep.File(filepath.Join(dir, "history.json")))
+	}
+
 	srv := web.New(st, links, console != nil, cluster != nil)
 	prober := &probe.Prober{
 		Targets: strings.Fields(env("PROBE_TARGETS", "1.1.1.1:443 8.8.8.8:443 9.9.9.9:443")),
@@ -97,8 +107,8 @@ func run() error {
 	if cluster != nil {
 		wg.Go(func() { pollCluster(ctx, cluster, srv) })
 	}
-	if snapshot != "" {
-		wg.Go(func() { keepSaved(ctx, st, snapshot) })
+	if len(keeper.Copies) > 0 {
+		wg.Go(func() { keeper.Run(ctx) })
 	}
 
 	hs := &http.Server{Addr: env("LISTEN", ":8080"), Handler: srv.Handler(), ReadHeaderTimeout: 5 * time.Second}
@@ -181,21 +191,6 @@ func pollCluster(ctx context.Context, c *kube.Client, srv *web.Server) {
 		case <-ctx.Done():
 			return
 		case <-tick.C:
-		}
-	}
-}
-
-func keepSaved(ctx context.Context, st *store.Store, path string) {
-	tick := time.NewTicker(saveEvery)
-	defer tick.Stop()
-	for done := false; !done; {
-		select {
-		case <-ctx.Done():
-			done = true // one last save on the way out
-		case <-tick.C:
-		}
-		if err := st.Save(path, time.Now()); err != nil {
-			slog.Warn("history not saved", "err", err)
 		}
 	}
 }

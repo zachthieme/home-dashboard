@@ -168,10 +168,8 @@ const isStale = () => lost || age() > STALE;
 
 const SPARKS = [
   { name: 'Latency', key: 'latency', kind: 'line', min: 20, check: true, value: () => data.status.state === 'down' ? 'no answer' : ms(data.status.latency) },
-  { name: 'Failed checks', key: 'loss', kind: 'bar', min: 5, check: true, value: () => data.status.state === 'down' ? '100%' : pct(data.history.loss) },
   { name: 'Download', key: 'rx', kind: 'area', min: 1e6, value: () => bits(data.gateway.updated ? data.gateway.rx : null) },
   { name: 'Upload', key: 'tx', kind: 'area', min: 1e6, value: () => bits(data.gateway.updated ? data.gateway.tx : null) },
-  { name: 'Gateway CPU', key: 'cpu', kind: 'line', min: 50, value: () => pct(data.gateway.cpu) },
 ];
 for (const s of SPARKS) {
   s.number = el('b', { textContent: '–' });
@@ -187,23 +185,19 @@ function drawSpark(s, stale) {
   const end = (Date.parse(data.now) + Date.now() - received) / 1000, x = t => Math.max(0, Math.min(1000, (t - end + len) / len * 1000));
   const top = Math.max(s.min, ...pts.map(p => p[s.key] ?? 0)), y = v => H - v / top * (H - 2);
   const live = pts.filter(p => p.t + step > end - len);
-  let d = '', now = '', run = [];
+  let d = '', run = [];
   const flush = () => {
     if (run.length && s.kind === 'line') d += `M${run.length === 1 ? [run[0], [run[0][0] + 3, run[0][1]]].join('L') : run.join('L')}`;
     if (run.length && s.kind === 'area') d += `M${run[0][0]},${H}L${run.join('L')}L${run.at(-1)[0]},${H}Z`;
     run = [];
   };
-  const down = data.status.state === 'down' ? Date.parse(data.status.since) / 1000 : Infinity;
   for (const p of live) {
     const v = p[s.key];
     if (v == null) { flush(); continue; }
-    if (s.kind !== 'bar') { run.push([x(Math.min(p.t + step / 2, end)).toFixed(1), y(v).toFixed(1)]); continue; }
-    if (v <= 0) continue;
-    const a = x(p.t), w = Math.max(4, x(p.t + step) - a - 1), bar = `M${Math.min(a, 1000 - w).toFixed(1)},${H}V${Math.min(H - 3, y(v)).toFixed(1)}h${w.toFixed(1)}V${H}Z`;
-    if (p.t + step > down) now += bar; else d += bar;
+    run.push([x(Math.min(p.t + step / 2, end)).toFixed(1), y(v).toFixed(1)]);
   }
   flush();
-  const parts = [svg('path', { class: `spark-${s.kind}`, d }), svg('path', { class: 'spark-now', d: now })];
+  const parts = [svg('path', { class: `spark-${s.kind}`, d })];
   if (stale && data.status.lastCheck) {
     const from = x(end - age());
     if (from < 1000) parts.push(svg('rect', { class: 'gap', x: from, y: 0, width: 1000 - from, height: H }));

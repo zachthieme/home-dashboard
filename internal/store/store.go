@@ -5,8 +5,7 @@ package store
 import (
 	"encoding/json"
 	"fmt"
-	"os"
-	"path/filepath"
+	"slices"
 	"sync"
 	"time"
 )
@@ -312,57 +311,57 @@ type snapshot struct {
 	Status  Status
 }
 
-// Save writes a snapshot, replacing the old one atomically.
-func (s *Store) Save(path string, now time.Time) error {
+// Encode returns a snapshot of everything.
+func (s *Store) Encode(now time.Time) ([]byte, error) {
 	s.mu.Lock()
+	defer s.mu.Unlock()
 	data, err := json.Marshal(snapshot{now, s.buckets, s.outages, s.status})
-	s.mu.Unlock()
 	if err != nil {
-		return fmt.Errorf("encode snapshot: %w", err)
+		return nil, fmt.Errorf("encode snapshot: %w", err)
 	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
-		return fmt.Errorf("create snapshot folder: %w", err)
-	}
-	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, data, 0o600); err != nil {
-		return fmt.Errorf("write snapshot: %w", err)
-	}
-	if err := os.Rename(tmp, path); err != nil {
-		return fmt.Errorf("replace snapshot: %w", err)
-	}
-	return nil
+	return data, nil
 }
 
-// Restore loads a snapshot. A missing file is not an error.
-func (s *Store) Restore(path string, now time.Time) error {
-	data, err := os.ReadFile(path)
-	if os.IsNotExist(err) {
-		return nil
-	}
-	if err != nil {
-		return fmt.Errorf("read snapshot: %w", err)
-	}
+// Decode adds a snapshot to what has been recorded since the start, which may
+// be a while if the snapshot couldn't be read at first. It returns how many
+// minutes the snapshot held.
+func (s *Store) Decode(data []byte, now time.Time) (int, error) {
 	var snap snapshot
 	if err := json.Unmarshal(data, &snap); err != nil {
-		return fmt.Errorf("decode snapshot: %w", err)
+		return 0, fmt.Errorf("decode snapshot: %w", err)
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for m, b := range snap.Buckets {
 		if b != nil {
-			s.buckets[m] = b
+			s.bucket(m).add(b)
 		}
 	}
-	s.outages = snap.Outages
+
+	past, live := snap.Outages, s.outages
+	pastOpen := len(past) > 0 && past[len(past)-1].End.IsZero()
 	if now.Sub(snap.SavedAt) < resumeWindow {
-		s.status = snap.Status
+		switch {
+		case s.status.LastCheck.IsZero():
+			s.status = snap.Status
+		case s.status.State == Unknown && s.failing < failuresForOutage: // too early to tell
+			s.status.State, s.status.Since = snap.Status.State, snap.Status.Since
+		case s.status.State == Up && snap.Status.State == Up && len(live) == 0:
+			s.status.Since = snap.Status.Since
+		case s.status.State == Down && pastOpen && len(live) == 1: // the same outage
+			s.status.Since = past[len(past)-1].Start
+			live[0].Start = s.status.Since
+			past, pastOpen = past[:len(past)-1], false
+		}
 	}
 	// An outage only stays open if its Down state was resumed with it.
-	if n := len(s.outages); n > 0 && s.outages[n-1].End.IsZero() && s.status.State != Down {
-		s.outages[n-1].End = snap.SavedAt
-	} else if s.status.State == Down && (n == 0 || !s.outages[n-1].End.IsZero()) {
-		s.status = Status{State: Unknown}
+	if pastOpen && (len(live) > 0 || s.status.State != Down) {
+		past[len(past)-1].End = snap.SavedAt
+	}
+	s.outages = slices.Concat(past, live)
+	if n := len(s.outages); s.status.State == Down && (n == 0 || !s.outages[n-1].End.IsZero()) {
+		s.status = Status{State: Unknown, LastCheck: s.status.LastCheck}
 	}
 	s.prune(now)
-	return nil
+	return len(snap.Buckets), nil
 }

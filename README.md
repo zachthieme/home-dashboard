@@ -13,7 +13,7 @@ One page that shows whether the home internet is up, with up to 7 days of latenc
 
 - **Outage:** every server fails twice in a row while the gateway still answers. If the gateway doesn't answer either, the page says "Can't tell", because the fault is inside the network.
 - **UniFi API:** Ubiquiti's documented API has no WAN latency, speed test or traffic history, so this uses the endpoints behind the UniFi web app (`stat/health` and `stat/report`). A UniFi update could change them. The internet checks would keep working.
-- **History:** it's kept in memory and saved to `DATA_DIR` every 5 minutes. If that's lost, the graphs start again from empty.
+- **History:** it's kept in memory, and saved every 15 minutes and on shutdown to `HISTORY_CONFIGMAP`, `DATA_DIR` or both. At startup, the ConfigMap wins if it has anything in it. If a saved copy can't be read, the dashboard keeps trying and saves nothing until it can, so it never replaces good history with an empty one.
 - **Past traffic on Network 11.x:** the console answers `stat/report` with an empty list, so nothing is filled in (seen on the UDM Pro on 2026-12-26). According to [another client's source](https://github.com/Art-of-WiFi/UniFi-API-client), the replacement is `/v2/api/stats/recent/series`. The dashboard doesn't use it yet.
 
 ## Settings
@@ -27,7 +27,8 @@ One page that shows whether the home internet is up, with up to 7 days of latenc
 | `UNIFI_CERT_SHA256` | none | Fingerprint of the UDM's certificate. Without it the certificate isn't checked. |
 | `PROBE_TARGETS` | `1.1.1.1:443 8.8.8.8:443 9.9.9.9:443` | Separated by spaces |
 | `GATEWAY_ADDR` | `10.0.0.1:443` | |
-| `DATA_DIR` | none | Where history is saved |
+| `HISTORY_CONFIGMAP` | none | `namespace/name` of a ConfigMap to keep history in. It must exist, and the service account needs `get` and `patch` on it. |
+| `DATA_DIR` | none | A folder to keep history in |
 | `LISTEN` | `:8080` | |
 
 ## Run it on the Mac

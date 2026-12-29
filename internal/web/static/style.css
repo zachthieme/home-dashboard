@@ -28,20 +28,25 @@ h3 { font-size: 19px; font-weight: 700; line-height: 1.25; }
 
 /* The background stays teal while data is coming in, even in an outage: the
    gateway and cluster still report. It goes grey only when nothing is current. */
-#hero { --fg: #f4faf8; --sub: #cfe3e1; --mark: var(--fg); --line: #ffd0a1; --fill: #8fd0c5; padding-top: 30px; padding-bottom: 28px; background: var(--teal); color: var(--fg); }
+#hero { --fg: #f4faf8; --sub: #cfe3e1; --mark: var(--fg); --line: #ffd0a1; --fill: #8fd0c5; --frame: #6fa3a6; display: grid; gap: 28px 48px; padding-top: 30px; padding-bottom: 28px; background: var(--teal); color: var(--fg); }
+/* Wide enough for the graphs to sit beside the status. */
+@media (min-width: 960px) {
+  #hero { grid-template-columns: 370px minmax(0, 1fr); align-items: start; }
+  #hero #sparks { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
 #hero.down, #hero.unknown { --mark: var(--alert); }
-#hero.stale { --fg: var(--ink); --sub: var(--ink); --mark: var(--ink); --line: var(--ink); --fill: var(--ink); background: #c6cfcd; }
+#hero.stale { --fg: var(--ink); --sub: var(--ink); --mark: var(--ink); --line: var(--ink); --fill: var(--ink); --frame: #7d8c8b; background: #c6cfcd; }
 #state { font-size: clamp(60px, 16vw, 92px); font-weight: 800; line-height: .95; letter-spacing: -.035em; color: var(--mark); }
 #updated { margin-top: 12px; font-size: 21px; line-height: 1.35; font-weight: 500; }
-#sparks { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 20px 28px; margin-top: 30px; }
-#sparks > div { min-width: 0; }
+#sparks { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr)); gap: 20px 24px; }
+#hero > div, #sparks > div { min-width: 0; }
 #sparks span { display: block; color: var(--sub); }
 #sparks b { display: block; font-size: 30px; font-weight: 700; line-height: 1.2; white-space: nowrap; }
 #sparks .bad b { color: var(--mark); }
 #sparks .old b { opacity: .6; }
-#sparks svg { height: 54px; }
+#sparks svg { height: 72px; margin-top: 8px; padding: 8px 0 0; border: 1px solid var(--frame); }
 .spark-line { fill: none; stroke: var(--line); stroke-width: 2.5; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
-.spark-bar { fill: var(--line); } .spark-area { fill: var(--fill); } .spark-now { fill: var(--mark); }
+.spark-area { fill: var(--fill); }
 .gap { fill: var(--fg); opacity: .2; }
 #summary { margin-top: 14px; font-size: 15px; color: var(--sub); }
 

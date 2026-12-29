@@ -1,7 +1,6 @@
 package store
 
 import (
-	"path/filepath"
 	"testing"
 	"time"
 )
@@ -92,35 +91,85 @@ func TestBackfill(t *testing.T) {
 	}
 }
 
-func TestSnapshot(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "data", "history.json")
-	if err := New().Restore(path, t0); err != nil {
-		t.Fatalf("missing file: %v", err)
+func encode(t *testing.T, s *Store, at time.Time) []byte {
+	t.Helper()
+	data, err := s.Encode(at)
+	if err != nil {
+		t.Fatal(err)
 	}
+	return data
+}
+
+func decode(t *testing.T, s *Store, data []byte, at time.Time) {
+	t.Helper()
+	if _, err := s.Decode(data, at); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestSnapshot(t *testing.T) {
 	s := New()
 	s.AddRound(bad(t0))
 	s.AddRound(bad(t0.Add(10 * time.Second)))
 	saved := t0.Add(time.Minute)
-	if err := s.Save(path, saved); err != nil {
-		t.Fatal(err)
-	}
+	data := encode(t, s, saved)
 
 	soon := New()
-	if err := soon.Restore(path, saved.Add(time.Minute)); err != nil {
-		t.Fatal(err)
-	}
+	decode(t, soon, data, saved.Add(time.Minute))
 	if st := soon.Status(); st.State != Down || !st.Since.Equal(t0) {
 		t.Errorf("quick restart lost the state: %+v", st)
 	}
 	soon.AddRound(good(saved.Add(2 * time.Minute))) // must close the restored outage
 
 	late := New()
-	if err := late.Restore(path, saved.Add(time.Hour)); err != nil {
-		t.Fatal(err)
-	}
+	decode(t, late, data, saved.Add(time.Hour))
 	h := late.History(saved.Add(time.Hour), 24*time.Hour, 5*time.Minute)
 	if late.Status().State != Unknown || len(h.Outages) != 1 || !h.Outages[0].End.Equal(saved) {
 		t.Errorf("late restart: %+v %+v", late.Status(), h.Outages)
+	}
+}
+
+// Checks start before the snapshot is read, so both have to fit together.
+func TestSnapshotAfterChecksStarted(t *testing.T) {
+	old := New()
+	old.AddRound(bad(t0))
+	old.AddRound(bad(t0.Add(10 * time.Second)))
+	saved := t0.Add(time.Minute)
+	data, now := encode(t, old, saved), saved.Add(time.Minute)
+
+	still := New()
+	still.AddRound(bad(now))
+	still.AddRound(bad(now.Add(10 * time.Second)))
+	decode(t, still, data, now.Add(20*time.Second))
+	h := still.History(now.Add(time.Minute), time.Hour, time.Minute)
+	if st := still.Status(); st.State != Down || !st.Since.Equal(t0) || len(h.Outages) != 1 || !h.Outages[0].Start.Equal(t0) {
+		t.Errorf("one outage became two: %+v %+v", st, h.Outages)
+	}
+	still.AddRound(good(now.Add(time.Minute)))
+
+	back := New()
+	back.AddRound(good(now))
+	decode(t, back, data, now)
+	h = back.History(now, time.Hour, time.Minute)
+	if back.Status().State != Up || len(h.Outages) != 1 || h.Outages[0].End.IsZero() {
+		t.Errorf("recovered while restarting: %+v %+v", back.Status(), h.Outages)
+	}
+
+	first := New()
+	first.AddRound(bad(now))
+	decode(t, first, data, now)
+	first.AddRound(bad(now.Add(10 * time.Second)))
+	if h = first.History(now, time.Hour, time.Minute); first.Status().State != Down || len(h.Outages) != 1 {
+		t.Errorf("after one failed check: %+v %+v", first.Status(), h.Outages)
+	}
+
+	up := New()
+	up.AddRound(good(t0))
+	same := New()
+	same.AddRound(good(t0.Add(20 * time.Second))) // the same minute as the snapshot's
+	decode(t, same, encode(t, up, t0.Add(10*time.Second)), t0.Add(30*time.Second))
+	if st, b := same.Status(), same.buckets[minute(t0)]; !st.Since.Equal(t0) || b.Rounds != 2 {
+		t.Errorf("got %+v and %d rounds, want up since the first start and 2 rounds", st, b.Rounds)
 	}
 }
 

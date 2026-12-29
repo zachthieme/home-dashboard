@@ -1,8 +1,10 @@
-// Package kube reads node and pod health from the Kubernetes API. It only ever
-// lists, so it needs no more than read access to nodes, pods and node metrics.
+// Package kube reads node and pod health from the Kubernetes API, and keeps the
+// dashboard's history in one ConfigMap. It needs to list nodes, pods and node
+// metrics, and to get and patch that ConfigMap.
 package kube
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"crypto/tls"
@@ -90,11 +92,20 @@ type amounts struct {
 }
 
 func (c *Client) get(ctx context.Context, path string, out any) error {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.base+path, http.NoBody)
+	return c.call(ctx, http.MethodGet, path, nil, out)
+}
+
+// call sends patch, if there is one, and decodes the answer into out unless
+// that is nil.
+func (c *Client) call(ctx context.Context, method, path string, patch []byte, out any) error {
+	req, err := http.NewRequestWithContext(ctx, method, c.base+path, bytes.NewReader(patch))
 	if err != nil {
 		return fmt.Errorf("build %s request: %w", path, err)
 	}
 	req.Header.Set("Accept", "application/json")
+	if patch != nil {
+		req.Header.Set("Content-Type", "application/merge-patch+json")
+	}
 	if c.tokenFile != "" {
 		token, err := os.ReadFile(c.tokenFile)
 		if err != nil {
@@ -109,6 +120,9 @@ func (c *Client) get(ctx context.Context, path string, out any) error {
 	defer func() { _ = res.Body.Close() }()
 	if res.StatusCode != http.StatusOK {
 		return fmt.Errorf("call %s: %s", path, res.Status)
+	}
+	if out == nil {
+		return nil
 	}
 	if err := json.NewDecoder(io.LimitReader(res.Body, maxResponse)).Decode(out); err != nil {
 		return fmt.Errorf("decode %s: %w", path, err)
