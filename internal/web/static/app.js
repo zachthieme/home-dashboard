@@ -381,8 +381,8 @@ function renderLinks() {
   const shown = JSON.stringify(data.links);
   if ($('links').dataset.shown === shown) return;
   $('links').dataset.shown = shown;
-  $('links').hidden = !data.links.length;
-  $('links').replaceChildren(...data.links.map(g => {
+  $('links').hidden = !data.links.length && !data.alerts?.configured;
+  $('links').replaceChildren(alertsMenu, ...data.links.map(g => {
     const list = el('ul', { hidden: true }, ...g.links.map(l => el('li', {}, el('a', { href: l.url }, l.name, el('small', { textContent: l.note || '' })))));
     const button = el('button', { type: 'button', textContent: g.name, ariaExpanded: 'false', onclick: () => {
       closeMenus(button);
@@ -438,27 +438,32 @@ function renderOverview() {
   $('overview').replaceChildren(...panels);
 }
 
-// Shown only while something fires, or when the alerts can't be read.
-const ALERTS_SHOWN = 6;
+// A bell with a count sits first in the links bar, left of the menus; clicking it opens the list.
 const firedFor = s => s < 60 ? 'under a minute' : span(s).replace(/ \d+s$/, '');
+const bell = () => { const g = svg('svg', { viewBox: '0 0 24 24', 'aria-hidden': 'true' }); g.append(svg('path', { d: 'M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9' }), svg('path', { d: 'M10.3 21a1.94 1.94 0 0 0 3.4 0' })); return g; };
+const alertsPanel = el('div', { className: 'panel', hidden: true });
+const alertsButton = el('button', { type: 'button', ariaExpanded: 'false', onclick: () => {
+  closeMenus(alertsButton);
+  alertsPanel.hidden = !alertsPanel.hidden; alertsButton.ariaExpanded = String(!alertsPanel.hidden);
+} });
+const alertsMenu = el('div', { className: 'menu alerts', hidden: true }, alertsButton, alertsPanel);
 function renderAlerts() {
   const a = data.alerts;
-  const firing = a?.firing || [], broken = a?.configured && (!a.ok || lost);
-  $('alerts').hidden = !a?.configured || (!firing.length && !broken);
-  if ($('alerts').hidden) return;
-  const critical = firing.some(x => x.severity === 'critical');
-  $('alerts').classList.toggle('critical', critical);
-  $('alerts-title').textContent = firing.length ? `${plural(firing.length, 'alert')} firing` : 'Alerts';
-  const link = $('alerts-link');
-  link.hidden = !a.link; if (a.link) link.href = a.link;
-  const note = !a.updated ? 'Waiting for Alertmanager.' : broken ? `${lost ? 'The dashboard server isn’t answering.' : 'Alertmanager isn’t answering.'} This list is from ${when(new Date(a.updated))}.` : '';
-  $('alerts-note').textContent = note; $('alerts-note').hidden = !note;
+  alertsMenu.hidden = !a?.configured;
+  if (!a?.configured) return;
+  const firing = a.firing || [], broken = !a.ok || lost, critical = firing.some(x => x.severity === 'critical');
+  alertsMenu.classList.toggle('calm', !firing.length && !broken);
+  const label = firing.length ? plural(firing.length, 'alert') + ' firing' : broken ? 'Alerts can’t be read' : 'No alerts firing';
+  alertsButton.ariaLabel = label; alertsButton.title = label;
+  alertsButton.replaceChildren(bell(), ...(firing.length || broken ? [el('span', { className: `count ${critical ? 'critical' : ''}`, textContent: firing.length || '?' })] : []));
   const now = Date.parse(data.now);
-  const items = firing.slice(0, ALERTS_SHOWN).map(x => el('li', {},
-    el('b', {}, el('span', { className: `sev ${x.severity}`, textContent: x.severity }), x.summary || x.name),
-    el('small', { textContent: [x.summary ? x.name : '', x.where, `for ${firedFor((now - Date.parse(x.since)) / 1000)}`].filter(Boolean).join(' · ') })));
-  if (firing.length > ALERTS_SHOWN) items.push(el('li', {}, el('small', { textContent: `and ${firing.length - ALERTS_SHOWN} more` })));
-  $('alerts-list').replaceChildren(...items);
+  const note = !a.updated ? 'Waiting for Alertmanager.' : broken ? `${lost ? 'The dashboard server isn’t answering.' : 'Alertmanager isn’t answering.'} This list is from ${when(new Date(a.updated))}.` : '';
+  alertsPanel.replaceChildren(
+    el('div', { className: 'head' }, el('h2', { textContent: label }), ...(a.link ? [el('a', { href: a.link, textContent: 'See all' })] : [])),
+    ...(note ? [el('p', { textContent: note })] : []),
+    el('ul', {}, ...firing.map(x => el('li', {},
+      el('b', {}, el('span', { className: `sev ${x.severity}`, textContent: x.severity }), x.summary || x.name),
+      el('small', { textContent: [x.summary ? x.name : '', x.where, `for ${firedFor((now - Date.parse(x.since)) / 1000)}`].filter(Boolean).join(' · ') })))));
 }
 
 function render() {

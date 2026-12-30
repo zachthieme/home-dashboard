@@ -21,25 +21,29 @@ h3 { font-size: 19px; font-weight: 700; line-height: 1.25; }
 .menu { position: relative; }
 .menu button { display: flex; align-items: center; gap: 8px; min-height: 48px; font-size: 17px; font-weight: 500; }
 .menu button::after { content: ""; width: 7px; height: 7px; margin-top: -4px; border: solid; border-width: 0 2px 2px 0; transform: rotate(45deg); }
-.menu ul { position: absolute; left: -16px; top: 100%; z-index: 2; width: 286px; padding: 6px 0; background: var(--page); color: var(--ink); box-shadow: 0 6px 20px rgba(5, 25, 30, .35); }
-.menu a { display: flex; justify-content: space-between; align-items: center; gap: 16px; min-height: 48px; padding: 0 16px; color: inherit; font-size: 19px; font-weight: 700; text-decoration: none; }
-.menu a:hover, .menu a:focus-visible { background: var(--track); outline-offset: -2px; }
-.menu small { font-size: 14px; font-weight: 400; color: var(--ink-2); text-align: right; }
+.menu > ul { position: absolute; left: -16px; top: 100%; z-index: 2; width: 286px; padding: 6px 0; background: var(--page); color: var(--ink); box-shadow: 0 6px 20px rgba(5, 25, 30, .35); }
+.menu > ul a { display: flex; justify-content: space-between; align-items: center; gap: 16px; min-height: 48px; padding: 0 16px; color: inherit; font-size: 19px; font-weight: 700; text-decoration: none; }
+.menu > ul a:hover, .menu > ul a:focus-visible { background: var(--track); outline-offset: -2px; }
+.menu > ul small { font-size: 14px; font-weight: 400; color: var(--ink-2); text-align: right; }
 
-/* Alerts sit above the status, so anything firing is the first thing seen. */
-#alerts { padding-top: 16px; padding-bottom: 18px; background: #ffd0a1; color: var(--ink); }
-#alerts.critical { background: var(--bad); color: #fff; }
-#alerts h2 { font-size: 22px; }
-#alerts a { color: inherit; font-weight: 700; text-underline-offset: 4px; }
-#alerts-note { margin-top: 6px; font-weight: 500; }
-#alerts-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 340px), 1fr)); gap: 0 32px; margin-top: 8px; }
-#alerts-list li { padding: 8px 0; border-top: 1px solid rgba(13, 43, 49, .25); overflow-wrap: anywhere; }
-#alerts.critical #alerts-list li { border-color: rgba(255, 255, 255, .35); }
-#alerts-list b { display: block; font-size: 17px; font-weight: 700; line-height: 1.3; }
-#alerts-list small { display: block; font-size: 14px; opacity: .85; }
-#alerts-list .sev { display: inline-block; margin-right: 8px; padding: 0 6px; font-size: 12px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; background: var(--ink); color: #fff; }
-#alerts-list .sev.critical { background: #fff; color: var(--bad); }
-#alerts.critical #alerts-list .sev:not(.critical) { background: rgba(255, 255, 255, .25); }
+/* Alerts: a bell with a count first in the links bar; the list opens on click. */
+.menu.alerts > button::after { display: none; }
+.menu.alerts > button svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.menu.alerts.calm > button { opacity: .75; }
+.count { min-width: 24px; padding: 0 7px; border-radius: 12px; font-size: 15px; font-weight: 800; line-height: 24px; text-align: center; background: #ffd0a1; color: var(--ink); }
+.count.critical { background: var(--alert); background: #e0533e; color: #fff; }
+.menu.alerts .panel { position: absolute; left: -16px; top: 100%; z-index: 2; width: min(400px, calc(100vw - 16px)); max-height: 70vh; overflow: auto; padding: 14px 16px 10px; background: var(--page); color: var(--ink); box-shadow: 0 6px 20px rgba(5, 25, 30, .35); }
+.panel .head { align-items: baseline; }
+.panel h2 { font-size: 19px; }
+.panel .head a { color: inherit; font-size: 15px; font-weight: 700; text-underline-offset: 4px; }
+.panel p { margin-top: 6px; color: var(--ink-2); font-size: 15px; }
+.panel ul { margin-top: 6px; }
+.panel li { padding: 8px 0; border-top: 1px solid var(--rule); overflow-wrap: anywhere; }
+.panel li b { display: block; font-size: 16px; font-weight: 700; line-height: 1.3; }
+.panel li small { display: block; font-size: 14px; color: var(--ink-2); }
+.sev { display: inline-block; margin-right: 8px; padding: 0 6px; font-size: 11px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; vertical-align: 2px; background: #ffd0a1; color: var(--ink); }
+.sev.critical { background: var(--bad); color: #fff; }
+.sev.info { background: var(--track); }
 
 /* The background stays teal while data is coming in, even in an outage: the
    gateway and cluster still report. It goes grey only when nothing is current. */

@@ -14,7 +14,7 @@ One page that shows whether the home internet is up, any alerts that are firing,
 | Contribution graph | The public GitHub profile page, every 5 minutes. The API leaves out private work in repos the token can't see. If GitHub changes the page, the graph stops updating and says so. |
 | Past traffic at startup | The UDM's own 5-minute and hourly history. **Doesn't work on UniFi Network 11.x**, see below. |
 
-- **Alerts:** they sit above the status, so they're the first thing on the page. The section shows only while something fires, red if any alert is critical and amber otherwise, and says so if Alertmanager stops answering.
+- **Alerts:** a bell at the left of the links bar shows how many are firing (red if any is critical, amber otherwise, `?` if Alertmanager stops answering). Clicking it opens the list.
 - **Outage:** every server fails twice in a row while the gateway still answers. If the gateway doesn't answer either, the page says "Can't tell", because the fault is inside the network.
 - **UniFi API:** Ubiquiti's documented API has no WAN latency, speed test or traffic history, so this uses the endpoints behind the UniFi web app (`stat/health` and `stat/report`). A UniFi update could change them. The internet checks would keep working.
 - **History:** it's kept in memory, and saved every 15 minutes and on shutdown to `HISTORY_CONFIGMAP`, `DATA_DIR` or both. At startup, the ConfigMap wins if it has anything in it. If a saved copy can't be read, the dashboard keeps trying and saves nothing until it can, so it never replaces good history with an empty one.
