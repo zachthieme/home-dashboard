@@ -48,6 +48,15 @@ make test
 make lint
 ```
 
+## Changelog
+
+Add a line to [CHANGELOG.md](CHANGELOG.md) with every change. It follows the format of the one in written-notes:
+
+- **One section per day,** newest first: `### Collected changes — December 29, 2026`.
+- **Groups, in this order, leaving out empty ones:** Breaking changes, New features, Improvements, Bug fixes, Security, Infrastructure, Documentation.
+- **One line per change,** saying what's different now, with the issue number at the end if there is one.
+- **A tag for who it matters to:** `[user]` for anyone looking at the page, `[ops]` for running or setting it up, `[internal]` for changes behind the scenes.
+
 ## Deploy to theverse-lab
 
 Commit, then run `make release`. It runs the tests and linter on this machine, and pushes to `main` only if they pass. GitHub then builds and publishes `ghcr.io/zachthieme/home-dashboard`, tagged with the commit's full SHA. It doesn't run the tests, so don't push to `main` directly. The Kubernetes manifest, the API key steps and the upgrade steps are in the home-lab repo, under `clusters/theverse-lab/apps/home-dashboard/`. Omni applies it from there.

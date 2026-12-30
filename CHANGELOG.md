@@ -1,0 +1,52 @@
+# Changelog
+
+### Collected changes — December 29, 2026
+
+**New features:**
+- [user] A bell in the links bar shows how many alerts are firing: red if any is critical, amber otherwise, and `?` if Alertmanager stops answering. Clicking it opens the list. Silenced, inhibited and always-on alerts are left out.
+- [user] The last year of a GitHub contribution graph shows on the page.
+- [user] Open GitHub issues show for each repo you choose, with a bar of issues by area and the next ones to do.
+
+**Bug fixes:**
+- [user] The contribution total counts private work in repos the token can't see. The graph now comes from the public GitHub profile page, and says so if it stops updating.
+
+**Infrastructure:**
+- [ops] `ALERTMANAGER_URL` turns alerts on, and `ALERTS_LINK` sets where "See all alerts" goes.
+- [ops] `GITHUB_REPOS`, `GITHUB_USER` and `GITHUB_TOKEN` set up the GitHub sections. Private repos need a token with only `Issues: read`.
+
+**Documentation:**
+- [internal] The project has a changelog, and the README says how to add to it.
+
+### Collected changes — December 28, 2026
+
+**New features:**
+- [user] The page shows the Kubernetes cluster's health: nodes, pods, and each node's CPU and memory, with the control plane and workers in separate sections.
+
+**Improvements:**
+- [user] The page is redesigned, with links in menus and an optional note beside each.
+- [user] The page says when it last got data, and stops saying "Online" once that's out of date.
+- [user] The latency, download and upload graphs sit beside the status, with units, times, averages, peaks and outages.
+- [user] In the history, uptime is a timeline, the last speed test is two bars, and the gateway shows its CPU and memory.
+- [user] The page keeps its look during an internet outage, because its font is built in.
+- [ops] History can be kept in a ConfigMap (`HISTORY_CONFIGMAP`), so it no longer depends on one node's disk.
+
+**Bug fixes:**
+- [internal] Good history is never replaced by an empty one: nothing is saved until the saved copy has been read.
+
+**Infrastructure:**
+- [ops] Tests and the linter run on your own machine: `make release` pushes only if they pass. GitHub only builds and publishes the image, so don't push to `main` directly.
+- [ops] Cluster health needs a service account that can `list` nodes, pods and node metrics.
+
+### Collected changes — December 26, 2026
+
+**New features:**
+- [user] One page shows whether the home internet is up, with up to 7 days of latency, failed checks, traffic and gateway load, plus links to other home services.
+- [user] The up or down status comes from the dashboard's own checks of three public servers, so it works without UniFi.
+
+**Infrastructure:**
+- [ops] Traffic and gateway load need a UniFi API key. Without one, only the internet checks run.
+- [ops] Each push to `main` publishes a container image to ghcr.io.
+- [ops] The Kubernetes manifests live in the home-lab repo, so rebuilding the cluster brings the dashboard back.
+
+**Documentation:**
+- [ops] The README says that past traffic doesn't load on UniFi Network 11.x, so the traffic graph starts when the dashboard does.
