@@ -445,7 +445,15 @@ const alertsPanel = el('div', { className: 'panel', hidden: true });
 const alertsButton = el('button', { type: 'button', ariaExpanded: 'false', onclick: () => {
   closeMenus(alertsButton);
   alertsPanel.hidden = !alertsPanel.hidden; alertsButton.ariaExpanded = String(!alertsPanel.hidden);
+  if (!alertsPanel.hidden) { markSeen(); renderAlerts(); }
 } });
+// Notifications newer than the last time the list was opened get a dot on the bell (this browser only).
+const SEEN = 'bell-seen';
+const seenAt = () => { try { return Number(localStorage.getItem(SEEN)) || 0; } catch { return 0; } };
+const markSeen = () => { const t = Date.parse(data?.alerts?.recent?.[0]?.time || 0); if (t) try { localStorage.setItem(SEEN, String(t)); } catch { /* private mode */ } };
+// An ntfy message's useful line: its title, then the first line that isn't Alertmanager boilerplate.
+const BOILER = /^(Status|Receiver|Alert|Severity|Starts at|Ends at|Source|Silence):/;
+const detail = m => (m.message || '').split('\n').map(l => l.trim()).find(l => l && !BOILER.test(l)) || '';
 const alertsMenu = el('div', { className: 'menu alerts', hidden: true }, alertsButton, alertsPanel);
 function renderAlerts() {
   const a = data.alerts;
@@ -455,15 +463,25 @@ function renderAlerts() {
   alertsMenu.classList.toggle('calm', !firing.length && !broken);
   const label = firing.length ? plural(firing.length, 'alert') + ' firing' : broken ? 'Alerts can’t be read' : 'No alerts firing';
   alertsButton.ariaLabel = label; alertsButton.title = label;
-  alertsButton.replaceChildren(bell(), ...(firing.length || broken ? [el('span', { className: `count ${critical ? 'critical' : ''}`, textContent: firing.length || '?' })] : []));
+  const recent = a.recent || [], unseen = recent.length && Date.parse(recent[0].time) > seenAt();
+  alertsButton.replaceChildren(bell(), ...(firing.length || broken ? [el('span', { className: `count ${critical ? 'critical' : ''}`, textContent: firing.length || '?' })]
+    : unseen ? [el('span', { className: 'dot', title: 'New notifications' })] : []));
   const now = Date.parse(data.now);
+  const feedNote = a.feed === 'down' ? 'The ntfy feed isn’t connected, so recent notifications may be missing.' : '';
   const note = !a.updated ? 'Waiting for Alertmanager.' : broken ? `${lost ? 'The dashboard server isn’t answering.' : 'Alertmanager isn’t answering.'} This list is from ${when(new Date(a.updated))}.` : '';
   alertsPanel.replaceChildren(
     el('div', { className: 'head' }, el('h2', { textContent: label }), ...(a.link ? [el('a', { href: a.link, textContent: 'See all' })] : [])),
     ...(note ? [el('p', { textContent: note })] : []),
+    ...(feedNote ? [el('p', { textContent: feedNote })] : []),
     el('ul', {}, ...firing.map(x => el('li', {},
       el('b', {}, el('span', { className: `sev ${x.severity}`, textContent: x.severity }), x.summary || x.name),
-      el('small', { textContent: [x.summary ? x.name : '', x.where, `for ${firedFor((now - Date.parse(x.since)) / 1000)}`].filter(Boolean).join(' · ') })))));
+      el('small', { textContent: [x.summary ? x.name : '', x.where, `for ${firedFor((now - Date.parse(x.since)) / 1000)}`].filter(Boolean).join(' · ') })))),
+    ...(a.feed ? [el('h3', { textContent: recent.length ? 'Notifications, last 12 hours' : 'No notifications in the last 12 hours' }),
+      el('ul', { className: 'recent' }, ...recent.map(m => {
+        const title = m.title || detail(m) || 'Notification', more = m.title ? detail(m) : '';
+        return el('li', { className: m.priority >= 4 ? 'high' : '' }, el('b', { textContent: title }),
+          el('small', { textContent: [when(new Date(m.time)), more].filter(Boolean).join(' · ') }));
+      }))] : []));
 }
 
 function render() {
@@ -514,4 +532,6 @@ for (const r in RANGES) $('ranges').append(el('button', { type: 'button', textCo
 load();
 setInterval(renderStatus, 1000);
 setInterval(() => { if (!document.hidden) load(); }, 10000);
+// The server says when alerts or notifications change, so the bell updates at once.
+if (window.EventSource) new EventSource('api/stream').onmessage = () => { if (!document.hidden) load(); };
 document.addEventListener('visibilitychange', () => { if (!document.hidden) { renderStatus(); load(); } });

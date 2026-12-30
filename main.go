@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -18,6 +19,7 @@ import (
 	"github.com/zachthieme/home-dashboard/internal/github"
 	"github.com/zachthieme/home-dashboard/internal/history"
 	"github.com/zachthieme/home-dashboard/internal/kube"
+	"github.com/zachthieme/home-dashboard/internal/ntfy"
 	"github.com/zachthieme/home-dashboard/internal/probe"
 	"github.com/zachthieme/home-dashboard/internal/store"
 	"github.com/zachthieme/home-dashboard/internal/unifi"
@@ -135,10 +137,27 @@ func run() error {
 	if u := env("ALERTMANAGER_URL", ""); u != "" {
 		srv.WatchAlerts(env("ALERTS_LINK", ""))
 		am := alerts.New(u)
-		wg.Go(func() { pollAlerts(ctx, am, srv) })
+		poke := make(chan struct{}, 1)
+		wg.Go(func() { pollAlerts(ctx, am, srv, poke) })
+		// The topic Alertmanager and UniFi notify: a new message means the
+		// firing list has likely changed, so it's read again at once.
+		if t := env("NTFY_TOPIC_URL", ""); t != "" {
+			srv.WatchFeed()
+			wg.Go(func() {
+				ntfy.New(t).Run(ctx, 12*time.Hour, srv.SetFeed, func(e ntfy.Event) {
+					srv.AddEvent(time.Now(), e)
+					select {
+					case poke <- struct{}{}:
+					default:
+					}
+				})
+			})
+		}
 	}
 
-	hs := &http.Server{Addr: env("LISTEN", ":8080"), Handler: srv.Handler(), ReadHeaderTimeout: 5 * time.Second}
+	// Requests end with ctx, so open /api/stream connections don't hold up shutdown.
+	hs := &http.Server{Addr: env("LISTEN", ":8080"), Handler: srv.Handler(), ReadHeaderTimeout: 5 * time.Second,
+		BaseContext: func(net.Listener) context.Context { return ctx }}
 	failed := make(chan error, 1)
 	go func() { failed <- hs.ListenAndServe() }()
 	slog.Info("listening", "addr", hs.Addr)
@@ -237,7 +256,7 @@ func pollCluster(ctx context.Context, c *kube.Client, srv *web.Server) {
 }
 
 // pollAlerts reads what Alertmanager has firing until ctx ends.
-func pollAlerts(ctx context.Context, c *alerts.Client, srv *web.Server) {
+func pollAlerts(ctx context.Context, c *alerts.Client, srv *web.Server, poke <-chan struct{}) {
 	tick := time.NewTicker(alertsEvery)
 	defer tick.Stop()
 	failing := false
@@ -258,6 +277,13 @@ func pollAlerts(ctx context.Context, c *alerts.Client, srv *web.Server) {
 		case <-ctx.Done():
 			return
 		case <-tick.C:
+		case <-poke:
+			// A burst of notifications comes at once; let it settle, then read.
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(2 * time.Second):
+			}
 		}
 	}
 }

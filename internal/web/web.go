@@ -19,6 +19,7 @@ import (
 	"github.com/zachthieme/home-dashboard/internal/alerts"
 	"github.com/zachthieme/home-dashboard/internal/github"
 	"github.com/zachthieme/home-dashboard/internal/kube"
+	"github.com/zachthieme/home-dashboard/internal/ntfy"
 	"github.com/zachthieme/home-dashboard/internal/store"
 	"github.com/zachthieme/home-dashboard/internal/unifi"
 )
@@ -108,7 +109,18 @@ type Alerts struct {
 	Updated    time.Time      `json:"updated,omitzero"`
 	Link       string         `json:"link,omitempty"` // where to see them in full
 	Firing     []alerts.Alert `json:"firing"`
+	// Feed is the ntfy topic the alerts and UniFi alarms go to: "" when it
+	// isn't followed, "ok" while the stream is open, "down" while it isn't.
+	Feed   string       `json:"feed,omitempty"`
+	Recent []ntfy.Event `json:"recent"` // newest first, the last keepEvents
 }
+
+// keepEvents is how far back the bell lists notifications, and maxEvents how
+// many at most.
+const (
+	keepEvents = 12 * time.Hour
+	maxEvents  = 50
+)
 
 // Activity is someone's contribution graph.
 type Activity struct {
@@ -150,6 +162,7 @@ type Server struct {
 	alerts   Alerts
 	cache    map[string]cached
 	histFail bool
+	watchers map[chan struct{}]struct{} // open /api/stream connections
 }
 
 // New returns a server. hist is where the charts come from, if anywhere;
@@ -158,7 +171,7 @@ type Server struct {
 // contributions to show, if anyone's.
 func New(st *store.Store, hist Historian, links []LinkGroup, gateway, cluster bool, repos []string, login string) *Server {
 	s := &Server{store: st, history: hist, links: links, gw: Gateway{Configured: gateway}, cluster: Cluster{Configured: cluster},
-		repos: []Repo{}, act: Activity{Login: login}, cache: map[string]cached{}}
+		repos: []Repo{}, act: Activity{Login: login}, cache: map[string]cached{}, watchers: map[chan struct{}]struct{}{}}
 	for _, r := range repos {
 		s.repos = append(s.repos, Repo{Name: r})
 	}
@@ -169,7 +182,48 @@ func New(st *store.Store, hist Historian, links []LinkGroup, gateway, cluster bo
 func (s *Server) WatchAlerts(link string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.alerts = Alerts{Configured: true, Link: link, Firing: []alerts.Alert{}}
+	s.alerts = Alerts{Configured: true, Link: link, Firing: []alerts.Alert{}, Recent: []ntfy.Event{}}
+}
+
+// WatchFeed says that the ntfy topic is followed.
+func (s *Server) WatchFeed() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.alerts.Configured, s.alerts.Feed = true, "down"
+	if s.alerts.Recent == nil {
+		s.alerts.Recent = []ntfy.Event{}
+	}
+}
+
+// SetFeed records whether the ntfy stream is open.
+func (s *Server) SetFeed(ok bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.alerts.Feed = map[bool]string{true: "ok", false: "down"}[ok]
+}
+
+// AddEvent records a notification from the ntfy topic and tells open pages.
+func (s *Server) AddEvent(now time.Time, e ntfy.Event) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if slices.ContainsFunc(s.alerts.Recent, func(x ntfy.Event) bool { return x.ID == e.ID }) {
+		return // seen before a reconnect
+	}
+	r := append([]ntfy.Event{e}, s.alerts.Recent...)
+	slices.SortStableFunc(r, func(a, b ntfy.Event) int { return b.Time.Compare(a.Time) })
+	r = slices.DeleteFunc(r, func(x ntfy.Event) bool { return now.Sub(x.Time) > keepEvents })
+	s.alerts.Recent = r[:min(len(r), maxEvents)]
+	s.notifyLocked()
+}
+
+// notifyLocked tells every open page to load again. s.mu must be held.
+func (s *Server) notifyLocked() {
+	for c := range s.watchers {
+		select {
+		case c <- struct{}{}:
+		default: // one is already waiting
+		}
+	}
 }
 
 // SetAlerts records what is firing, or that reading it failed.
@@ -180,7 +234,47 @@ func (s *Server) SetAlerts(at time.Time, firing []alerts.Alert, err error) {
 		s.alerts.OK = false // keep the old list; the page says how old it is
 		return
 	}
-	s.alerts = Alerts{Configured: true, OK: true, Updated: at, Link: s.alerts.Link, Firing: firing}
+	changed := !slices.EqualFunc(firing, s.alerts.Firing, func(a, b alerts.Alert) bool { return a.Name == b.Name && a.Where == b.Where && a.Since.Equal(b.Since) })
+	s.alerts.OK, s.alerts.Updated, s.alerts.Firing = true, at, firing
+	if changed {
+		s.notifyLocked()
+	}
+}
+
+// stream tells the page, as server-sent events, whenever alerts change, so
+// the bell doesn't wait for the page's next load.
+func (s *Server) stream(w http.ResponseWriter, r *http.Request) {
+	fl, ok := w.(http.Flusher)
+	if !ok {
+		http.Error(w, "streaming unsupported", http.StatusInternalServerError)
+		return
+	}
+	c := make(chan struct{}, 1)
+	s.mu.Lock()
+	s.watchers[c] = struct{}{}
+	s.mu.Unlock()
+	defer func() {
+		s.mu.Lock()
+		delete(s.watchers, c)
+		s.mu.Unlock()
+	}()
+	w.Header().Set("Content-Type", "text/event-stream")
+	w.Header().Set("Cache-Control", "no-store")
+	_, _ = fmt.Fprint(w, "retry: 5000\n\n")
+	fl.Flush()
+	ping := time.NewTicker(25 * time.Second)
+	defer ping.Stop()
+	for {
+		select {
+		case <-r.Context().Done():
+			return
+		case <-c:
+			_, _ = fmt.Fprint(w, "data: alerts\n\n")
+		case <-ping.C:
+			_, _ = fmt.Fprint(w, ": ping\n\n")
+		}
+		fl.Flush()
+	}
 }
 
 // SetIssues records a repository's open issues, or that reading them failed.
@@ -323,6 +417,7 @@ func (s *Server) Handler() http.Handler {
 	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/data", s.data)
+	mux.HandleFunc("GET /api/stream", s.stream)
 	mux.HandleFunc("GET /metrics", s.metrics)
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte("ok\n")) })
 	mux.Handle("GET /", http.FileServerFS(files))

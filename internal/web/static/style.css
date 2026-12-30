@@ -43,6 +43,10 @@ h3 { font-size: 19px; font-weight: 700; line-height: 1.25; }
 .panel li small { display: block; font-size: 14px; color: var(--ink-2); }
 .sev { display: inline-block; margin-right: 8px; padding: 0 6px; font-size: 11px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; vertical-align: 2px; background: #ffd0a1; color: var(--ink); }
 .sev.critical { background: var(--bad); color: #fff; }
+.dot { width: 10px; height: 10px; border-radius: 50%; background: #ffd0a1; }
+.panel h3 { margin-top: 14px; font-size: 15px; font-weight: 700; color: var(--ink-2); }
+.panel .recent li b { font-size: 15px; font-weight: 600; }
+.panel .recent li.high b { font-weight: 800; }
 .sev.info { background: var(--track); }
 
 /* The background stays teal while data is coming in, even in an outage: the

@@ -30,6 +30,7 @@ It publishes what it measures at `/metrics` (Prometheus format) and keeps no his
 | `KUBE_URL` | none | A Kubernetes API that needs no login, such as `kubectl proxy`. Inside a cluster, leave it out: the pod's service account is used, and needs to `list` nodes, pods and `nodes.metrics.k8s.io`. |
 | `ALERTMANAGER_URL` | none | An Alertmanager to show firing alerts from, such as `http://alertmanager:9093`. Without it there's no alerts section. |
 | `ALERTS_LINK` | none | Where "See all alerts" goes, such as Grafana's alerting page |
+| `NTFY_TOPIC_URL` | none | An ntfy topic to follow, such as `https://ntfy.sh/<topic>`: the bell lists its last 12 hours of notifications (Alertmanager's and anything else sent there, like UniFi alarms), and a new one refreshes the firing list at once. Needs `ALERTMANAGER_URL`. The topic name is a secret: set it from a Kubernetes Secret. |
 | `UNIFI_API_KEY` | none | Without it, only the internet checks run |
 | `UNIFI_URL`, `UNIFI_SITE` | `https://10.0.0.1`, `default` | |
 | `UNIFI_CERT_SHA256` | none | Fingerprint of the UDM's certificate. Without it the certificate isn't checked. |
