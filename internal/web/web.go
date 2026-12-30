@@ -2,6 +2,7 @@
 package web
 
 import (
+	"context"
 	"embed"
 	"encoding/json"
 	"errors"
@@ -118,24 +119,46 @@ type Activity struct {
 	github.Contributions
 }
 
-// Server holds what the page shows.
-type Server struct {
-	store *store.Store
-	links []LinkGroup
-
-	mu      sync.Mutex
-	gw      Gateway
-	cluster Cluster
-	repos   []Repo
-	act     Activity
-	alerts  Alerts
+// Historian reads the charts' data back from where the metrics are kept.
+type Historian interface {
+	History(ctx context.Context, now time.Time, span, step time.Duration) (store.History, error)
 }
 
-// New returns a server. gateway and cluster say whether a UniFi console and a
-// Kubernetes cluster are configured; repos are the ones to show issues of,
-// and login is whose contributions to show, if anyone's.
-func New(st *store.Store, links []LinkGroup, gateway, cluster bool, repos []string, login string) *Server {
-	s := &Server{store: st, links: links, gw: Gateway{Configured: gateway}, cluster: Cluster{Configured: cluster}, repos: []Repo{}, act: Activity{Login: login}}
+// cacheFor is how long a range's history is reused: the page asks every 10 s,
+// and the metrics change every 30 s.
+const cacheFor = 15 * time.Second
+
+type cached struct {
+	at time.Time
+	h  store.History
+	ok bool
+}
+
+// Server holds what the page shows.
+type Server struct {
+	store   *store.Store
+	history Historian // nil: no charts
+	links   []LinkGroup
+
+	mu       sync.Mutex
+	gw       Gateway
+	devices  []unifi.Device
+	devOK    bool
+	cluster  Cluster
+	repos    []Repo
+	act      Activity
+	alerts   Alerts
+	cache    map[string]cached
+	histFail bool
+}
+
+// New returns a server. hist is where the charts come from, if anywhere;
+// gateway and cluster say whether a UniFi console and a Kubernetes cluster are
+// configured; repos are the ones to show issues of, and login is whose
+// contributions to show, if anyone's.
+func New(st *store.Store, hist Historian, links []LinkGroup, gateway, cluster bool, repos []string, login string) *Server {
+	s := &Server{store: st, history: hist, links: links, gw: Gateway{Configured: gateway}, cluster: Cluster{Configured: cluster},
+		repos: []Repo{}, act: Activity{Login: login}, cache: map[string]cached{}}
 	for _, r := range repos {
 		s.repos = append(s.repos, Repo{Name: r})
 	}
@@ -204,6 +227,17 @@ func (s *Server) SetGateway(at time.Time, h unifi.Health, err error) {
 	}
 }
 
+// SetDevices records the UniFi devices, or that reading them failed.
+func (s *Server) SetDevices(devices []unifi.Device, err error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err != nil {
+		s.devOK = false // no device metrics while they can't be read
+		return
+	}
+	s.devices, s.devOK = devices, true
+}
+
 // SetContributions records a contribution graph, or that reading it failed.
 func (s *Server) SetContributions(at time.Time, found github.Contributions, err error) {
 	s.mu.Lock()
@@ -222,13 +256,41 @@ var ranges = map[string]struct{ span, step time.Duration }{
 	"7d":  {7 * 24 * time.Hour, 30 * time.Minute},
 }
 
+// historyFor returns a range's history, reused for a few seconds. When it
+// can't be read, the charts are empty and the page says so.
+func (s *Server) historyFor(ctx context.Context, key string, now time.Time, span, step time.Duration) (store.History, bool) {
+	if s.history == nil {
+		return store.Empty(), false
+	}
+	s.mu.Lock()
+	c, hit := s.cache[key]
+	s.mu.Unlock()
+	if hit && now.Sub(c.at) < cacheFor {
+		return c.h, c.ok
+	}
+	h, err := s.history.History(ctx, now, span, step)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	switch {
+	case err != nil && !s.histFail: // log the change, not every request
+		slog.Warn("can't read the history from the metrics", "err", err)
+	case err == nil && s.histFail:
+		slog.Info("reading the history again")
+	}
+	s.histFail = err != nil
+	s.cache[key] = cached{now, h, err == nil}
+	return h, err == nil
+}
+
 func (s *Server) data(w http.ResponseWriter, r *http.Request) {
-	rg, ok := ranges[r.URL.Query().Get("range")]
+	key := r.URL.Query().Get("range")
+	rg, ok := ranges[key]
 	if !ok {
 		http.Error(w, "range must be 1h, 6h, 24h or 7d", http.StatusBadRequest)
 		return
 	}
 	now := time.Now()
+	hist, histOK := s.historyFor(r.Context(), key, now, rg.span, rg.step)
 	s.mu.Lock()
 	gw, cluster, repos, act, al := s.gw, s.cluster, slices.Clone(s.repos), s.act, s.alerts
 	s.mu.Unlock()
@@ -241,11 +303,12 @@ func (s *Server) data(w http.ResponseWriter, r *http.Request) {
 		Gateway  Gateway       `json:"gateway"`
 		Cluster  Cluster       `json:"cluster"`
 		History  store.History `json:"history"`
+		HistOK   bool          `json:"historyOk"` // false: the charts are empty because the metrics can't be read
 		Links    []LinkGroup   `json:"links"`
 		Repos    []Repo        `json:"repos"`
 		Activity Activity      `json:"activity"`
 		Alerts   Alerts        `json:"alerts"`
-	}{now, int(rg.step.Seconds()), s.store.Status(), gw, cluster, s.store.History(now, rg.span, rg.step), s.links, repos, act, al})
+	}{now, int(rg.step.Seconds()), s.store.Status(), gw, cluster, hist, histOK, s.links, repos, act, al})
 	if err != nil {
 		slog.Debug("send data", "err", err)
 	}
@@ -260,6 +323,7 @@ func (s *Server) Handler() http.Handler {
 	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/data", s.data)
+	mux.HandleFunc("GET /metrics", s.metrics)
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte("ok\n")) })
 	mux.Handle("GET /", http.FileServerFS(files))
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

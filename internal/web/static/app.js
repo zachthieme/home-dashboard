@@ -17,7 +17,7 @@ let range = RANGES[location.hash.slice(1)] ? location.hash.slice(1) : '24h';
 let data = null, request = 0;
 let received = 0; // when data arrived, by this browser's clock
 let lost = false; // the last request to the dashboard server failed
-const STALE = 30; // seconds without a check before the status can't be trusted; up to 26 is normal
+const STALE = 150; // seconds without a check before the status can't be trusted; checks are a minute apart
 
 const CHARTS = [
   { title: 'Latency', sub: 'Round trip to public servers, averaged. Red bands are outages.', fmt: ms, outages: true, min: 20,
@@ -479,7 +479,8 @@ function render() {
     ? `${plural(h.outages.length, 'outage')}, including this one.` : `${plural(h.outages.length, 'outage')}, the latest ${when(new Date(last.start))} for ${lasted(last)}.`);
 
   renderOverview();
-  notice(g.configured && g.updated && !g.ok ? `UniFi isn’t answering. Traffic and gateway numbers are from ${when(new Date(g.updated))}.` : '');
+  notice([g.configured && g.updated && !g.ok ? `UniFi isn’t answering. Traffic and gateway numbers are from ${when(new Date(g.updated))}.` : '',
+    data.historyOk === false ? 'The history can’t be read from VictoriaMetrics right now, so the charts are empty.' : ''].filter(Boolean).join(' '));
   $('outages').replaceChildren(...(h.outages.length ? h.outages.map(o =>
     el('li', {}, el('b', { textContent: dayClock(new Date(o.start)) }), `${lasted(o)}${o.end ? '' : ' so far'}`))
     : [el('li', { textContent: 'None recorded in this time range.' })]));

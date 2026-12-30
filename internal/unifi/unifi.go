@@ -189,39 +189,47 @@ func (c *Client) Health(ctx context.Context) (Health, error) {
 	return h, nil
 }
 
-// Traffic returns past WAN traffic: 5-minute averages first, then hourly ones
-// for the days UniFi no longer keeps in detail.
-func (c *Client) Traffic(ctx context.Context, now time.Time) ([]store.Traffic, error) {
-	var out []store.Traffic
-	for _, r := range []struct {
-		name   string
-		length time.Duration
-	}{{"5minutes", 5 * time.Minute}, {"hourly", time.Hour}} {
-		var res struct {
-			Data []struct {
-				Time int64   `json:"time"` // unix milliseconds
-				Rx   *number `json:"wan-rx_bytes"`
-				Tx   *number `json:"wan-tx_bytes"`
-			} `json:"data"`
+// Device is one UniFi device: gateway, switch or access point.
+type Device struct {
+	Name      string
+	MAC       string
+	Type      string // ugw/udm (gateway), usw (switch), uap (access point)
+	Model     string
+	Version   string
+	Connected bool
+	Uptime    time.Duration
+}
+
+// Devices lists the site's adopted devices.
+func (c *Client) Devices(ctx context.Context) ([]Device, error) {
+	var res struct {
+		Data []struct {
+			Name    string `json:"name"`
+			MAC     string `json:"mac"`
+			Type    string `json:"type"`
+			Model   string `json:"model"`
+			Version string `json:"version"`
+			State   number `json:"state"` // 1 is connected
+			Uptime  number `json:"uptime"`
+			Adopted bool   `json:"adopted"`
+		} `json:"data"`
+	}
+	if err := c.call(ctx, http.MethodGet, "/stat/device", nil, &res); err != nil {
+		return nil, err
+	}
+	out := []Device{}
+	for _, d := range res.Data {
+		if !d.Adopted {
+			continue
 		}
-		body := map[string]any{
-			"attrs": []string{"time", "wan-rx_bytes", "wan-tx_bytes"},
-			"start": now.Add(-store.Retention).UnixMilli(),
-			"end":   now.UnixMilli(),
+		name := d.Name
+		if name == "" {
+			name = d.MAC
 		}
-		if err := c.call(ctx, http.MethodPost, "/stat/report/"+r.name+".gw", body, &res); err != nil {
-			return out, err
-		}
-		for _, d := range res.Data {
-			if d.Rx == nil || d.Tx == nil {
-				continue
-			}
-			secs := r.length.Seconds()
-			out = append(out, store.Traffic{
-				Start: time.UnixMilli(d.Time), Length: r.length,
-				Rx: float64(*d.Rx) * 8 / secs, Tx: float64(*d.Tx) * 8 / secs,
-			})
-		}
+		out = append(out, Device{
+			Name: name, MAC: d.MAC, Type: d.Type, Model: d.Model, Version: d.Version,
+			Connected: d.State == 1, Uptime: time.Duration(d.Uptime) * time.Second,
+		})
 	}
 	return out, nil
 }

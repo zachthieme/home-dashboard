@@ -11,8 +11,6 @@ import (
 	"time"
 )
 
-var now = time.Date(2026, 12, 26, 12, 0, 0, 0, time.UTC)
-
 func console(t *testing.T, health string) (*httptest.Server, string) {
 	t.Helper()
 	mux := http.NewServeMux()
@@ -23,8 +21,11 @@ func console(t *testing.T, health string) (*httptest.Server, string) {
 		}
 		_, _ = fmt.Fprint(w, health)
 	})
-	mux.HandleFunc("POST /proxy/network/api/s/default/stat/report/{name}", func(w http.ResponseWriter, _ *http.Request) {
-		_, _ = fmt.Fprintf(w, `{"data":[{"time":%d,"wan-rx_bytes":3750000,"wan-tx_bytes":"375000"},{"time":1}]}`, now.UnixMilli())
+	mux.HandleFunc("GET /proxy/network/api/s/default/stat/device", func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = fmt.Fprint(w, `{"data":[
+		 {"name":"AP-Kitchen","mac":"e0:63","type":"uap","model":"U7LR","version":"6.7.31","state":1,"uptime":"3600","adopted":true},
+		 {"name":"","mac":"aa:bb","type":"usw","state":0,"adopted":true},
+		 {"name":"Pending","mac":"cc:dd","type":"uap","state":1,"adopted":false}]}`)
 	})
 	s := httptest.NewTLSServer(mux)
 	t.Cleanup(s.Close)
@@ -74,18 +75,21 @@ func TestHealthErrors(t *testing.T) {
 	}
 }
 
-func TestTraffic(t *testing.T) {
+func TestDevices(t *testing.T) {
 	s, pin := console(t, healthy)
 	c, err := New(s.URL, "default", "secret", pin)
 	if err != nil {
 		t.Fatal(err)
 	}
-	got, err := c.Traffic(t.Context(), now)
+	got, err := c.Devices(t.Context())
 	if err != nil || len(got) != 2 {
 		t.Fatalf("got %+v, %v", got, err)
 	}
-	if got[0].Rx != 100000 || got[0].Tx != 10000 || !got[0].Start.Equal(now) || got[1].Length != time.Hour {
-		t.Errorf("got %+v", got)
+	if d := got[0]; d.Name != "AP-Kitchen" || !d.Connected || d.Uptime != time.Hour || d.Version != "6.7.31" {
+		t.Errorf("got %+v", d)
+	}
+	if d := got[1]; d.Name != "aa:bb" || d.Connected {
+		t.Errorf("unnamed, disconnected device: %+v", d)
 	}
 }
 

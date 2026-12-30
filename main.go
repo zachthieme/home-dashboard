@@ -9,7 +9,6 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
-	"path/filepath"
 	"strings"
 	"sync"
 	"syscall"
@@ -17,7 +16,7 @@ import (
 
 	"github.com/zachthieme/home-dashboard/internal/alerts"
 	"github.com/zachthieme/home-dashboard/internal/github"
-	"github.com/zachthieme/home-dashboard/internal/keep"
+	"github.com/zachthieme/home-dashboard/internal/history"
 	"github.com/zachthieme/home-dashboard/internal/kube"
 	"github.com/zachthieme/home-dashboard/internal/probe"
 	"github.com/zachthieme/home-dashboard/internal/store"
@@ -26,14 +25,13 @@ import (
 )
 
 const (
-	probeEvery   = 10 * time.Second
+	probeEvery   = time.Minute // is the internet up?
 	probeTimeout = 3 * time.Second
-	unifiEvery   = 30 * time.Second
-	kubeEvery    = 30 * time.Second
-	alertsEvery  = 30 * time.Second
+	unifiEvery   = 5 * time.Minute
+	kubeEvery    = 5 * time.Minute
+	alertsEvery  = 5 * time.Minute // the bell; ntfy gets alerts from Alertmanager straight away
 	githubEvery  = 5 * time.Minute
-	saveEvery    = 15 * time.Minute
-	loadRetry    = 10 * time.Second
+	resumeRetry  = 30 * time.Second
 )
 
 func env(key, fallback string) string {
@@ -86,22 +84,18 @@ func run() error {
 		slog.Warn("cluster health is off", "err", err)
 	}
 
-	keeper := &keep.Keeper{Store: st, Every: saveEvery, Retry: loadRetry}
-	if name := env("HISTORY_CONFIGMAP", ""); name != "" {
-		if cluster == nil {
-			return errors.New("HISTORY_CONFIGMAP is set, but there is no cluster to read it from")
-		}
-		cm, err := cluster.ConfigMap(name)
-		if err != nil {
-			return err
-		}
-		keeper.Copies = append(keeper.Copies, cm)
-	}
-	if dir := env("DATA_DIR", ""); dir != "" {
-		keeper.Copies = append(keeper.Copies, keep.File(filepath.Join(dir, "history.json")))
+	// The charts' history is the metrics this process publishes, as kept by
+	// VictoriaMetrics.
+	var hist *history.Client
+	var historian web.Historian
+	if u := env("METRICS_URL", ""); u != "" {
+		hist = history.New(u)
+		historian = hist
+	} else {
+		slog.Warn("METRICS_URL is not set: no charts")
 	}
 
-	srv := web.New(st, links, console != nil, cluster != nil, repos, login)
+	srv := web.New(st, historian, links, console != nil, cluster != nil, repos, login)
 	prober := &probe.Prober{
 		Targets: strings.Fields(env("PROBE_TARGETS", "1.1.1.1:443 8.8.8.8:443 9.9.9.9:443")),
 		Gateway: env("GATEWAY_ADDR", "10.0.0.1:443"),
@@ -110,8 +104,11 @@ func run() error {
 
 	var wg sync.WaitGroup
 	wg.Go(func() { prober.Run(ctx, probeEvery, st.AddRound) })
+	if hist != nil {
+		wg.Go(func() { resume(ctx, hist, st) })
+	}
 	if console != nil {
-		wg.Go(func() { pollUnifi(ctx, console, st, srv) })
+		wg.Go(func() { pollUnifi(ctx, console, srv) })
 	}
 	if cluster != nil {
 		wg.Go(func() { pollCluster(ctx, cluster, srv) })
@@ -140,9 +137,6 @@ func run() error {
 		am := alerts.New(u)
 		wg.Go(func() { pollAlerts(ctx, am, srv) })
 	}
-	if len(keeper.Copies) > 0 {
-		wg.Go(func() { keeper.Run(ctx) })
-	}
 
 	hs := &http.Server{Addr: env("LISTEN", ":8080"), Handler: srv.Handler(), ReadHeaderTimeout: 5 * time.Second}
 	failed := make(chan error, 1)
@@ -164,20 +158,43 @@ func run() error {
 	return err
 }
 
-// pollUnifi reads the console until ctx ends. Past traffic is loaded once, and
-// retried slowly if the console refuses it.
-func pollUnifi(ctx context.Context, c *unifi.Client, st *store.Store, srv *web.Server) {
+// resume reads back how long the current state has lasted, from before this
+// process started. It waits for the first checks, so the two can be compared.
+func resume(ctx context.Context, h *history.Client, st *store.Store) {
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(resumeRetry):
+		}
+		state, since, err := h.State(ctx, time.Now())
+		if err == nil {
+			st.Resume(state, since)
+			slog.Info("state read back from the metrics", "state", state, "since", since)
+			return
+		}
+		slog.Warn("can't read the past state from the metrics yet", "err", err)
+	}
+}
+
+// pollUnifi reads the console until ctx ends.
+func pollUnifi(ctx context.Context, c *unifi.Client, srv *web.Server) {
 	tick := time.NewTicker(unifiEvery)
 	defer tick.Stop()
-	filled, failing := false, false
-	var nextFill time.Time
+	failing := false
 	for {
 		h, err := c.Health(ctx)
 		if ctx.Err() != nil {
 			return
 		}
-		now := time.Now()
-		srv.SetGateway(now, h, err)
+		srv.SetGateway(time.Now(), h, err)
+		if err == nil {
+			devices, derr := c.Devices(ctx)
+			srv.SetDevices(devices, derr)
+			err = derr
+		} else {
+			srv.SetDevices(nil, err)
+		}
 		switch {
 		case err != nil && !failing: // log the change, not every poll
 			slog.Warn("UniFi is not answering", "err", err)
@@ -185,15 +202,6 @@ func pollUnifi(ctx context.Context, c *unifi.Client, st *store.Store, srv *web.S
 			slog.Info("UniFi is answering again")
 		}
 		failing = err != nil
-		if err == nil {
-			st.AddLoad(now, h.Load)
-			if !filled && now.After(nextFill) {
-				past, err := c.Traffic(ctx, now)
-				st.Backfill(now, past)
-				filled, nextFill = err == nil, now.Add(10*time.Minute)
-				slog.Info("loaded past traffic from UniFi", "intervals", len(past), "err", err)
-			}
-		}
 		select {
 		case <-ctx.Done():
 			return

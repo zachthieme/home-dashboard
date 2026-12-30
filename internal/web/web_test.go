@@ -1,12 +1,14 @@
 package web
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -35,7 +37,7 @@ func TestParseLinks(t *testing.T) {
 }
 
 func TestRoutes(t *testing.T) {
-	s := New(store.New(), []LinkGroup{}, true, true, []string{"me/lab"}, "me")
+	s := New(store.New(), &fakeHistory{}, []LinkGroup{}, true, true, []string{"me/lab"}, "me")
 	s.SetGateway(time.Now(), unifi.Health{Load: store.Load{Rx: 5}}, nil)
 	s.SetGateway(time.Now(), unifi.Health{}, errors.New("gone"))
 	s.SetCluster(time.Now(), kube.Health{Pods: 5}, nil)
@@ -72,5 +74,77 @@ func TestRoutes(t *testing.T) {
 				t.Errorf("a failed read must keep the old alerts but mark them: %+v", a)
 			}
 		}
+	}
+}
+
+type fakeHistory struct {
+	calls int
+	err   error
+}
+
+func (f *fakeHistory) History(context.Context, time.Time, time.Duration, time.Duration) (store.History, error) {
+	f.calls++
+	h := store.Empty()
+	h.Points = append(h.Points, store.Point{T: 60})
+	return h, f.err
+}
+
+func TestHistoryCache(t *testing.T) {
+	f := &fakeHistory{}
+	s := New(store.New(), f, nil, false, false, nil, "")
+	now := time.Now()
+	if h, ok := s.historyFor(t.Context(), "1h", now, time.Hour, time.Minute); !ok || len(h.Points) != 1 {
+		t.Fatalf("got %+v, %v", h, ok)
+	}
+	s.historyFor(t.Context(), "1h", now.Add(5*time.Second), time.Hour, time.Minute)
+	if f.calls != 1 {
+		t.Errorf("asked %d times within the cache time", f.calls)
+	}
+	f.err = errors.New("gone")
+	if _, ok := s.historyFor(t.Context(), "1h", now.Add(time.Minute), time.Hour, time.Minute); ok || f.calls != 2 {
+		t.Errorf("a failed read must say so: calls %d", f.calls)
+	}
+	if h, ok := New(store.New(), nil, nil, false, false, nil, "").historyFor(t.Context(), "1h", now, time.Hour, time.Minute); ok || len(h.Points) != 0 {
+		t.Errorf("no history configured: %+v", h)
+	}
+}
+
+func TestMetrics(t *testing.T) {
+	st := store.New()
+	st.AddRound(store.Round{At: time.Now(), Latencies: []time.Duration{30 * time.Millisecond}, Tries: 3})
+	st.AddRound(store.Round{At: time.Now(), Latencies: []time.Duration{10 * time.Millisecond}, Tries: 3})
+	s := New(st, nil, nil, true, false, nil, "")
+	s.SetGateway(time.Now(), unifi.Health{Load: store.Load{Rx: 8000, Tx: 4000, CPU: 12.5, Mem: 60, HasStats: true}, Clients: 48}, nil)
+	s.SetDevices([]unifi.Device{
+		{Name: `AP "Kitchen"`, Type: "uap", Model: "U7LR", Version: "6.7.31", Connected: true, Uptime: time.Hour},
+		{Name: "SW-Office", Type: "usw", Connected: false},
+	}, nil)
+	w := httptest.NewRecorder()
+	s.Handler().ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/metrics", nil))
+	body := w.Body.String()
+	for _, want := range []string{
+		`home_probe_rounds_total{result="up"} 2`,
+		"home_probe_checks_total 6", "home_probe_check_failures_total 4",
+		"home_probe_latency_seconds_count 2", "home_probe_latency_max_seconds 0.01",
+		"home_probe_latency_last_seconds 0.01", "home_probe_loss_ratio 0.6666666666666666",
+		"home_internet_up 1", "unifi_up 1", "unifi_wan_rx_bits_per_second 8000", "unifi_gateway_cpu_percent 12.5", "unifi_clients 48",
+		`unifi_device_connected{name="AP \"Kitchen\"",type="uap",model="U7LR"} 1`,
+		`unifi_device_connected{name="SW-Office",type="usw",model=""} 0`,
+		`unifi_device_uptime_seconds{name="AP \"Kitchen\""} 3600`,
+	} {
+		if !strings.Contains(body, want+"\n") {
+			t.Errorf("missing %q in:\n%s", want, body)
+		}
+	}
+	if strings.Contains(body, `unifi_device_uptime_seconds{name="SW-Office"}`) {
+		t.Error("a disconnected device has no uptime")
+	}
+
+	s.SetGateway(time.Now(), unifi.Health{}, errors.New("gone"))
+	s.SetDevices(nil, errors.New("gone"))
+	w = httptest.NewRecorder()
+	s.Handler().ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/metrics", nil))
+	if body := w.Body.String(); !strings.Contains(body, "unifi_up 0\n") || strings.Contains(body, "unifi_wan_rx") || strings.Contains(body, "unifi_device_connected") {
+		t.Errorf("a failed UniFi read must drop its values:\n%s", body)
 	}
 }

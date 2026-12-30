@@ -1,5 +1,18 @@
 # Changelog
 
+### Collected changes — December 30, 2026
+
+**Breaking changes:**
+- [ops] The dashboard keeps no history of its own: `HISTORY_CONFIGMAP` and `DATA_DIR` are gone. Set `METRICS_URL` to a VictoriaMetrics that collects the new `/metrics` page; the charts are drawn from it. History saved before the change isn't carried over.
+
+**New features:**
+- [ops] `/metrics` publishes the internet checks, the UniFi gateway readings and each UniFi device's connected state, uptime and firmware, for Grafana and alert rules.
+- [user] After a restart, "Online since" is read back from the metrics instead of starting over.
+
+**Improvements:**
+- [ops] The internet is checked every minute (was every 10 seconds), and UniFi, Kubernetes and the alert list are read every 5 minutes (was 30 seconds). An outage now shows after about 2 minutes.
+- [user] If the history can't be read, the page says so instead of showing empty charts.
+
 ### Collected changes — December 29, 2026
 
 **New features:**
