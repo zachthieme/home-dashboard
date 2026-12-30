@@ -6,6 +6,8 @@
 - [ops] The dashboard keeps no history of its own: `HISTORY_CONFIGMAP` and `DATA_DIR` are gone. Set `METRICS_URL` to a VictoriaMetrics that collects the new `/metrics` page; the charts are drawn from it. History saved before the change isn't carried over.
 
 **New features:**
+- [user] The bell lists the last 12 hours of notifications from an ntfy topic (`NTFY_TOPIC_URL`), such as UniFi IPS alarms, and shows a dot for ones you haven't opened the list to see.
+- [user] The bell updates within seconds of an alert firing or resolving: the server streams changes to the page (`/api/stream`), and a new ntfy message makes it read Alertmanager again at once.
 - [ops] `/metrics` publishes the internet checks, the UniFi gateway readings and each UniFi device's connected state, uptime and firmware, for Grafana and alert rules.
 - [user] After a restart, "Online since" is read back from the metrics instead of starting over.
 
