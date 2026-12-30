@@ -15,6 +15,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/zachthieme/home-dashboard/internal/alerts"
 	"github.com/zachthieme/home-dashboard/internal/github"
 	"github.com/zachthieme/home-dashboard/internal/keep"
 	"github.com/zachthieme/home-dashboard/internal/kube"
@@ -29,6 +30,7 @@ const (
 	probeTimeout = 3 * time.Second
 	unifiEvery   = 30 * time.Second
 	kubeEvery    = 30 * time.Second
+	alertsEvery  = 30 * time.Second
 	githubEvery  = 5 * time.Minute
 	saveEvery    = 15 * time.Minute
 	loadRetry    = 10 * time.Second
@@ -133,6 +135,11 @@ func run() error {
 			})
 		})
 	}
+	if u := env("ALERTMANAGER_URL", ""); u != "" {
+		srv.WatchAlerts(env("ALERTS_LINK", ""))
+		am := alerts.New(u)
+		wg.Go(func() { pollAlerts(ctx, am, srv) })
+	}
 	if len(keeper.Copies) > 0 {
 		wg.Go(func() { keeper.Run(ctx) })
 	}
@@ -211,6 +218,32 @@ func pollCluster(ctx context.Context, c *kube.Client, srv *web.Server) {
 			slog.Warn("the cluster is not answering", "err", err)
 		case err == nil && failing:
 			slog.Info("the cluster is answering again")
+		}
+		failing = err != nil
+		select {
+		case <-ctx.Done():
+			return
+		case <-tick.C:
+		}
+	}
+}
+
+// pollAlerts reads what Alertmanager has firing until ctx ends.
+func pollAlerts(ctx context.Context, c *alerts.Client, srv *web.Server) {
+	tick := time.NewTicker(alertsEvery)
+	defer tick.Stop()
+	failing := false
+	for {
+		found, err := c.Firing(ctx)
+		if ctx.Err() != nil {
+			return
+		}
+		srv.SetAlerts(time.Now(), found, err)
+		switch {
+		case err != nil && !failing: // log the change, not every poll
+			slog.Warn("Alertmanager is not answering", "err", err)
+		case err == nil && failing:
+			slog.Info("Alertmanager is answering again")
 		}
 		failing = err != nil
 		select {

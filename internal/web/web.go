@@ -15,6 +15,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/zachthieme/home-dashboard/internal/alerts"
 	"github.com/zachthieme/home-dashboard/internal/github"
 	"github.com/zachthieme/home-dashboard/internal/kube"
 	"github.com/zachthieme/home-dashboard/internal/store"
@@ -99,6 +100,15 @@ type Repo struct {
 	github.Issues
 }
 
+// Alerts is what Alertmanager has firing.
+type Alerts struct {
+	Configured bool           `json:"configured"`
+	OK         bool           `json:"ok"`
+	Updated    time.Time      `json:"updated,omitzero"`
+	Link       string         `json:"link,omitempty"` // where to see them in full
+	Firing     []alerts.Alert `json:"firing"`
+}
+
 // Activity is someone's contribution graph.
 type Activity struct {
 	Login   string    `json:"login"` // empty when none is configured
@@ -118,6 +128,7 @@ type Server struct {
 	cluster Cluster
 	repos   []Repo
 	act     Activity
+	alerts  Alerts
 }
 
 // New returns a server. gateway and cluster say whether a UniFi console and a
@@ -129,6 +140,24 @@ func New(st *store.Store, links []LinkGroup, gateway, cluster bool, repos []stri
 		s.repos = append(s.repos, Repo{Name: r})
 	}
 	return s
+}
+
+// WatchAlerts says that alerts are read, and where to see them in full.
+func (s *Server) WatchAlerts(link string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.alerts = Alerts{Configured: true, Link: link, Firing: []alerts.Alert{}}
+}
+
+// SetAlerts records what is firing, or that reading it failed.
+func (s *Server) SetAlerts(at time.Time, firing []alerts.Alert, err error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err != nil {
+		s.alerts.OK = false // keep the old list; the page says how old it is
+		return
+	}
+	s.alerts = Alerts{Configured: true, OK: true, Updated: at, Link: s.alerts.Link, Firing: firing}
 }
 
 // SetIssues records a repository's open issues, or that reading them failed.
@@ -201,7 +230,7 @@ func (s *Server) data(w http.ResponseWriter, r *http.Request) {
 	}
 	now := time.Now()
 	s.mu.Lock()
-	gw, cluster, repos, act := s.gw, s.cluster, slices.Clone(s.repos), s.act
+	gw, cluster, repos, act, al := s.gw, s.cluster, slices.Clone(s.repos), s.act, s.alerts
 	s.mu.Unlock()
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
@@ -215,7 +244,8 @@ func (s *Server) data(w http.ResponseWriter, r *http.Request) {
 		Links    []LinkGroup   `json:"links"`
 		Repos    []Repo        `json:"repos"`
 		Activity Activity      `json:"activity"`
-	}{now, int(rg.step.Seconds()), s.store.Status(), gw, cluster, s.store.History(now, rg.span, rg.step), s.links, repos, act})
+		Alerts   Alerts        `json:"alerts"`
+	}{now, int(rg.step.Seconds()), s.store.Status(), gw, cluster, s.store.History(now, rg.span, rg.step), s.links, repos, act, al})
 	if err != nil {
 		slog.Debug("send data", "err", err)
 	}

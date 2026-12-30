@@ -26,6 +26,21 @@ h3 { font-size: 19px; font-weight: 700; line-height: 1.25; }
 .menu a:hover, .menu a:focus-visible { background: var(--track); outline-offset: -2px; }
 .menu small { font-size: 14px; font-weight: 400; color: var(--ink-2); text-align: right; }
 
+/* Alerts sit above the status, so anything firing is the first thing seen. */
+#alerts { padding-top: 16px; padding-bottom: 18px; background: #ffd0a1; color: var(--ink); }
+#alerts.critical { background: var(--bad); color: #fff; }
+#alerts h2 { font-size: 22px; }
+#alerts a { color: inherit; font-weight: 700; text-underline-offset: 4px; }
+#alerts-note { margin-top: 6px; font-weight: 500; }
+#alerts-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 340px), 1fr)); gap: 0 32px; margin-top: 8px; }
+#alerts-list li { padding: 8px 0; border-top: 1px solid rgba(13, 43, 49, .25); overflow-wrap: anywhere; }
+#alerts.critical #alerts-list li { border-color: rgba(255, 255, 255, .35); }
+#alerts-list b { display: block; font-size: 17px; font-weight: 700; line-height: 1.3; }
+#alerts-list small { display: block; font-size: 14px; opacity: .85; }
+#alerts-list .sev { display: inline-block; margin-right: 8px; padding: 0 6px; font-size: 12px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; background: var(--ink); color: #fff; }
+#alerts-list .sev.critical { background: #fff; color: var(--bad); }
+#alerts.critical #alerts-list .sev:not(.critical) { background: rgba(255, 255, 255, .25); }
+
 /* The background stays teal while data is coming in, even in an outage: the
    gateway and cluster still report. It goes grey only when nothing is current. */
 #hero { --fg: #f4faf8; --sub: #cfe3e1; --mark: var(--fg); --line: #ffd0a1; --fill: #8fd0c5; --frame: #6fa3a6; display: grid; gap: 28px 48px; padding-top: 30px; padding-bottom: 28px; background: var(--teal); color: var(--fg); }

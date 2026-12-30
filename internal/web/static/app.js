@@ -438,9 +438,32 @@ function renderOverview() {
   $('overview').replaceChildren(...panels);
 }
 
+// Shown only while something fires, or when the alerts can't be read.
+const ALERTS_SHOWN = 6;
+const firedFor = s => s < 60 ? 'under a minute' : span(s).replace(/ \d+s$/, '');
+function renderAlerts() {
+  const a = data.alerts;
+  const firing = a?.firing || [], broken = a?.configured && (!a.ok || lost);
+  $('alerts').hidden = !a?.configured || (!firing.length && !broken);
+  if ($('alerts').hidden) return;
+  const critical = firing.some(x => x.severity === 'critical');
+  $('alerts').classList.toggle('critical', critical);
+  $('alerts-title').textContent = firing.length ? `${plural(firing.length, 'alert')} firing` : 'Alerts';
+  const link = $('alerts-link');
+  link.hidden = !a.link; if (a.link) link.href = a.link;
+  const note = !a.updated ? 'Waiting for Alertmanager.' : broken ? `${lost ? 'The dashboard server isn’t answering.' : 'Alertmanager isn’t answering.'} This list is from ${when(new Date(a.updated))}.` : '';
+  $('alerts-note').textContent = note; $('alerts-note').hidden = !note;
+  const now = Date.parse(data.now);
+  const items = firing.slice(0, ALERTS_SHOWN).map(x => el('li', {},
+    el('b', {}, el('span', { className: `sev ${x.severity}`, textContent: x.severity }), x.summary || x.name),
+    el('small', { textContent: [x.summary ? x.name : '', x.where, `for ${firedFor((now - Date.parse(x.since)) / 1000)}`].filter(Boolean).join(' · ') })));
+  if (firing.length > ALERTS_SHOWN) items.push(el('li', {}, el('small', { textContent: `and ${firing.length - ALERTS_SHOWN} more` })));
+  $('alerts-list').replaceChildren(...items);
+}
+
 function render() {
   const { status, gateway: g, history: h } = data;
-  renderLinks(); renderStatus(); renderCluster(); renderActivity(); renderIssues();
+  renderLinks(); renderAlerts(); renderStatus(); renderCluster(); renderActivity(); renderIssues();
   for (const s of SPARKS) {
     s.number.textContent = s.value();
     s.box.className = s.check ? (status.state === 'down' ? 'bad' : '') : (g.updated && !g.ok ? 'old' : '');
@@ -471,7 +494,7 @@ async function load() {
   } catch {
     if (id !== request) return;
     lost = true;
-    if (data) renderStatus();
+    if (data) { renderStatus(); renderAlerts(); }
     else { $('state').textContent = 'No data'; $('hero').className = 'band stale'; $('updated').textContent = 'The dashboard server isn’t answering. Trying again every 10 seconds.'; document.title = '? Home network'; }
   }
   $('charts').classList.remove('loading');
