@@ -493,8 +493,14 @@ function repoSection(r) {
 function closeMenus(except) {
   for (const b of $('links').querySelectorAll('button')) if (b !== except) { b.ariaExpanded = 'false'; b.nextElementSibling.hidden = true; }
 }
+// Moves an open list back in if it runs off a narrow screen.
+function pullIn(list) {
+  list.style.left = '';
+  const over = list.getBoundingClientRect().right + 8 - document.documentElement.clientWidth;
+  if (over > 0) list.style.left = `${-16 - over}px`;
+}
 function renderLinks() {
-  $('tabs').hidden = !data.setup;
+  $('gear').hidden = !data.setup;
   const shown = JSON.stringify(data.links);
   if ($('links').dataset.shown === shown) return;
   $('links').dataset.shown = shown;
@@ -504,9 +510,7 @@ function renderLinks() {
     const button = el('button', { type: 'button', textContent: g.name, ariaExpanded: 'false', onclick: () => {
       closeMenus(button);
       list.hidden = !list.hidden; button.ariaExpanded = String(!list.hidden);
-      list.style.left = ''; // then pull it back in if it runs off a narrow screen
-      const over = list.getBoundingClientRect().right + 8 - document.documentElement.clientWidth;
-      if (over > 0) list.style.left = `${-16 - over}px`;
+      pullIn(list);
     } });
     return el('div', { className: 'menu' }, button, list);
   }));
@@ -562,7 +566,7 @@ const alertsPanel = el('div', { className: 'panel', hidden: true });
 const alertsButton = el('button', { type: 'button', ariaExpanded: 'false', onclick: () => {
   closeMenus(alertsButton);
   alertsPanel.hidden = !alertsPanel.hidden; alertsButton.ariaExpanded = String(!alertsPanel.hidden);
-  if (!alertsPanel.hidden) { markSeen(); renderAlerts(); }
+  if (!alertsPanel.hidden) { markSeen(); renderAlerts(); pullIn(alertsPanel); }
 } });
 // Notifications newer than the last time the list was opened get a dot on the bell (this browser only).
 const SEEN = 'bell-seen';

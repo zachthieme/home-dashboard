@@ -17,11 +17,14 @@ h3 { font-size: 19px; font-weight: 700; line-height: 1.25; }
 :focus-visible { outline: 2px solid currentColor; outline-offset: 3px; }
 .band { padding-left: clamp(16px, 4vw, 56px); padding-right: clamp(16px, 4vw, 56px); }
 
-.bar { background: var(--band); color: #f4faf8; }
-.bar, .bar nav { display: flex; flex-wrap: wrap; gap: 0 clamp(18px, 3vw, 36px); }
-#tabs a { display: flex; align-items: center; min-height: 48px; border-bottom: 3px solid transparent; border-top: 3px solid transparent; color: inherit; font-size: 17px; font-weight: 700; text-decoration: none; opacity: .75; }
-#tabs a[aria-current] { border-bottom-color: #ffd0a1; opacity: 1; }
-#tabs a:hover { opacity: 1; }
+.topbar { display: flex; align-items: flex-start; background: var(--band); color: #f4faf8; }
+.topbar, #links { gap: 0 clamp(18px, 3vw, 36px); }
+#links { display: flex; flex-wrap: wrap; min-width: 0; }
+.topbar .icon { display: grid; place-items: center; flex: none; width: 48px; height: 48px; margin: 0 -12px; border: solid transparent; border-width: 3px 0; color: inherit; opacity: .75; }
+.topbar .icon:hover, .topbar .icon[aria-current] { opacity: 1; }
+.topbar .icon[aria-current] { border-bottom-color: #ffd0a1; }
+.topbar .icon svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.topbar #gear { margin-left: auto; }
 .menu { position: relative; }
 .menu button { display: flex; align-items: center; gap: 8px; min-height: 48px; font-size: 17px; font-weight: 500; }
 .menu button::after { content: ""; width: 7px; height: 7px; margin-top: -4px; border: solid; border-width: 0 2px 2px 0; transform: rotate(45deg); }
