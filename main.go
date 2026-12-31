@@ -34,7 +34,7 @@ const (
 	unifiEvery   = 5 * time.Minute
 	kubeEvery    = 5 * time.Minute
 	kubeRecheck  = 30 * time.Second // while something is down, to see it recover
-	alertsEvery  = 5 * time.Minute // the bell; ntfy gets alerts from Alertmanager straight away
+	alertsEvery  = 5 * time.Minute  // the bell; ntfy gets alerts from Alertmanager straight away
 	githubEvery  = 5 * time.Minute
 	trayEvery    = 5 * time.Minute
 	resumeRetry  = 30 * time.Second
