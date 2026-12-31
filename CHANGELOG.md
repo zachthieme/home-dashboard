@@ -9,6 +9,7 @@
 - [ops] Slots come from NetBox (`NETBOX_URL`, `NETBOX_TOKEN`), so moving a Pi there moves it on the page. `APPS` sets which apps are listed.
 
 **Improvements:**
+- [ops] While a node or app is down, the cluster is read every 30 seconds instead of every 5 minutes, so the page shows it recovering.
 - [user] The pod count is gone from the cluster's heading; the apps and the attention strip say more.
 - [internal] The code that saved history to a ConfigMap is gone from the Kubernetes client.
 

@@ -221,6 +221,13 @@ func Build(h kube.Health, m *Metrics, apps []App) View {
 	return v
 }
 
+// Settled reports whether every node and app is up. Right after a restart they
+// aren't: this dashboard is an app too, and its pod isn't ready yet.
+func (v View) Settled(h kube.Health) bool {
+	return !slices.ContainsFunc(h.Nodes, func(n kube.Node) bool { return !n.Ready }) &&
+		!slices.ContainsFunc(v.Apps, func(a AppState) bool { return a.Status != "up" })
+}
+
 // lasting reports whether a pod is meant to keep running wherever it can, unlike
 // a job, a test pod started by hand, or one that belongs to its node.
 func lasting(p kube.Pod) bool { return p.Kind == "ReplicaSet" || p.Kind == "StatefulSet" }

@@ -33,6 +33,7 @@ const (
 	probeTimeout = 3 * time.Second
 	unifiEvery   = 5 * time.Minute
 	kubeEvery    = 5 * time.Minute
+	kubeRecheck  = 30 * time.Second // while something is down, to see it recover
 	alertsEvery  = 5 * time.Minute // the bell; ntfy gets alerts from Alertmanager straight away
 	githubEvery  = 5 * time.Minute
 	trayEvery    = 5 * time.Minute
@@ -278,8 +279,6 @@ func poll(ctx context.Context, what string, every time.Duration, read func() err
 // say if hist isn't nil. Without metrics the page still shows what's up.
 func pollCluster(ctx context.Context, c *kube.Client, hist *history.Client, apps []fleet.App, srv *web.Server) {
 	metricsFailing := false
-	tick := time.NewTicker(kubeEvery)
-	defer tick.Stop()
 	failing := false
 	for {
 		h, err := c.Health(ctx)
@@ -294,7 +293,12 @@ func pollCluster(ctx context.Context, c *kube.Client, hist *history.Client, apps
 		if ctx.Err() != nil {
 			return
 		}
-		srv.SetCluster(time.Now(), h, fleet.Build(h, m, apps), err)
+		view := fleet.Build(h, m, apps)
+		srv.SetCluster(time.Now(), h, view, err)
+		wait := kubeEvery
+		if err != nil || !view.Settled(h) {
+			wait = kubeRecheck
+		}
 		switch {
 		case err != nil && !failing: // log the change, not every poll
 			slog.Warn("the cluster is not answering", "err", err)
@@ -305,7 +309,7 @@ func pollCluster(ctx context.Context, c *kube.Client, hist *history.Client, apps
 		select {
 		case <-ctx.Done():
 			return
-		case <-tick.C:
+		case <-time.After(wait):
 		}
 	}
 }

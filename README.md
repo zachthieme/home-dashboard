@@ -10,7 +10,7 @@ It publishes what it measures at `/metrics` (Prometheus format) and keeps no his
 |---|---|
 | Up/down, latency, failed checks | The dashboard connects to three public servers every minute. This needs nothing from UniFi. |
 | Traffic, gateway CPU and memory, clients, last speed test, each UniFi device's state and firmware | The UDM's Network app, every 5 minutes, using an API key |
-| Which nodes are up, and how the apps are doing | The Kubernetes API, every 5 minutes, read-only |
+| Which nodes are up, and how the apps are doing | The Kubernetes API, read-only, every 5 minutes, or every 30 seconds while something is down |
 | Temperature, CPU, memory, disk and uptime of each machine; memory by app; failed jobs | VictoriaMetrics (`METRICS_URL`), every 5 minutes, from node-exporter, cAdvisor and kube-state-metrics. Without them, CPU and memory come from metrics-server and the rest is left out. |
 | Which slot each machine is in | NetBox, every 5 minutes: the bays of the device named in `NETBOX_TRAY` |
 | Firing alerts | Alertmanager's API, every 5 minutes (ntfy gets them straight from Alertmanager). Silenced and inhibited alerts are left out, and so are Watchdog and InfoInhibitor, which fire on purpose. |

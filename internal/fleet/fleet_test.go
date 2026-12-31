@@ -144,6 +144,14 @@ func TestBuildWithoutMetrics(t *testing.T) {
 	}
 }
 
+func TestSettled(t *testing.T) {
+	up, down := []kube.Node{{Ready: true}}, []kube.Node{{Ready: true}, {}}
+	good, bad := View{Apps: []AppState{{Status: "up"}}}, View{Apps: []AppState{{Status: "up"}, {Status: "partly"}}}
+	if !good.Settled(kube.Health{Nodes: up}) || good.Settled(kube.Health{Nodes: down}) || bad.Settled(kube.Health{Nodes: up}) {
+		t.Error("only a cluster with every node and app up is settled")
+	}
+}
+
 func TestQueriesNameMachines(t *testing.T) {
 	for name, q := range queries {
 		if name != "pods" && name != "failed" && !strings.Contains(q, "nodename") {
