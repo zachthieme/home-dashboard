@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Setup, home network</title>
+<link rel="icon" href="icon.svg">
+<link rel="stylesheet" href="style.css">
+<script src="setup.js" defer></script>
+</head>
+<body class="setup">
+<div class="bar band">
+  <nav id="tabs" aria-label="Pages"><a href=".">Dashboard</a><a href="setup.html" aria-current="page">Setup</a></nav>
+</div>
+<main>
+  <p id="notice" class="band" role="status" hidden></p>
+  <section id="scan" class="band" hidden>
+    <h2>Scan the network into NetBox</h2>
+    <p>Records what UniFi and Kubernetes see right now. It also runs every morning.</p>
+    <div class="row"><button id="scan-now" type="button" class="act">Scan now</button><span id="scan-state" role="status"></span></div>
+    <ul id="scan-log" class="log" hidden></ul>
+  </section>
+  <section id="install" class="band" hidden>
+    <h2>Install Talos on a Pi</h2>
+    <p>A check starts the Pi from the network and lists its drives, without writing anything. An install erases the drive.</p>
+    <div id="job" hidden>
+      <div class="row"><h3 id="job-title"></h3></div>
+      <p id="job-hint"></p>
+      <ul id="job-log" class="log"></ul>
+    </div>
+    <ul id="pis"></ul>
+    <form id="form" hidden>
+      <label>Image<select id="image"></select></label>
+      <label>Drive<select id="disk"></select></label>
+      <label>Installer password<input id="password" type="password" autocomplete="off" required></label>
+      <label id="confirm-label">To install, type the Pi’s name<input id="confirm" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
+      <div class="row">
+        <button id="check" type="submit" class="act plain">Check</button>
+        <button id="erase" type="button" class="act danger" disabled>Erase and install</button>
+        <button id="stop" type="button" class="act plain" hidden>Stop waiting</button>
+      </div>
+      <p id="error" class="row" role="alert"></p>
+    </form>
+  </section>
+</main>
+</body>
+</html>

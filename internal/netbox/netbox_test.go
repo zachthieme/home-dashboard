@@ -45,3 +45,27 @@ func TestSlotsFail(t *testing.T) {
 		}
 	}
 }
+
+func TestBoards(t *testing.T) {
+	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body := `{"results":[
+			{"id":1,"name":"pi5","device_type":{"model":"Raspberry Pi 5"}},
+			{"id":2,"name":"nas","device_type":{"model":"AS5404T"}},
+			{"id":3,"name":"a","device_type":{"model":"Raspberry Pi 4 Model B"}},
+			{"id":4,"name":"no-mac","device_type":{"model":"Raspberry Pi 5"}}]}`
+		if r.URL.Path == "/api/dcim/interfaces/" {
+			body = `{"results":[
+				{"device":{"id":1},"primary_mac_address":{"mac_address":"88:A2:9E:00:00:01"}},
+				{"device":{"id":2},"primary_mac_address":{"mac_address":"88:A2:9E:00:00:02"}},
+				{"device":{"id":3},"primary_mac_address":{"mac_address":"88:A2:9E:00:00:03"}},
+				{"device":{"id":4},"primary_mac_address":null}]}`
+		}
+		_, _ = w.Write([]byte(body))
+	}))
+	defer s.Close()
+	got, err := New(s.URL, "", "").Boards(t.Context())
+	want := []Board{{"a", "Raspberry Pi 4 Model B", "88:a2:9e:00:00:03"}, {"pi5", "Raspberry Pi 5", "88:a2:9e:00:00:01"}}
+	if err != nil || !slices.Equal(got, want) {
+		t.Errorf("got %v, %v, want %v", got, err, want)
+	}
+}

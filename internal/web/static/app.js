@@ -494,6 +494,7 @@ function closeMenus(except) {
   for (const b of $('links').querySelectorAll('button')) if (b !== except) { b.ariaExpanded = 'false'; b.nextElementSibling.hidden = true; }
 }
 function renderLinks() {
+  $('tabs').hidden = !data.setup;
   const shown = JSON.stringify(data.links);
   if ($('links').dataset.shown === shown) return;
   $('links').dataset.shown = shown;

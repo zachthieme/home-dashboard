@@ -106,6 +106,17 @@ func run() error {
 	}
 
 	srv := web.New(st, historian, links, console != nil, cluster != nil, repos, login)
+	var nb *netbox.Client
+	if u := env("NETBOX_URL", ""); u != "" {
+		nb = netbox.New(u, env("NETBOX_HOST", ""), env("NETBOX_TOKEN", ""))
+	}
+	if installer, scanner := env("NETINSTALL_URL", ""), env("NETBOX_SYNC_URL", ""); installer != "" || scanner != "" {
+		if nb != nil {
+			srv.EnableSetup(installer, scanner, nb)
+		} else {
+			srv.EnableSetup(installer, scanner, nil)
+		}
+	}
 	prober := &probe.Prober{
 		Targets: strings.Fields(env("PROBE_TARGETS", "1.1.1.1:443 8.8.8.8:443 9.9.9.9:443")),
 		Gateway: env("GATEWAY_ADDR", "10.0.0.1:443"),
@@ -122,8 +133,8 @@ func run() error {
 	}
 	if cluster != nil {
 		wg.Go(func() { pollCluster(ctx, cluster, hist, apps, srv) })
-		if u := env("NETBOX_URL", ""); u != "" {
-			nb, tray := netbox.New(u, env("NETBOX_HOST", ""), env("NETBOX_TOKEN", "")), env("NETBOX_TRAY", "Pi tray")
+		if nb != nil {
+			tray := env("NETBOX_TRAY", "Pi tray")
 			srv.WatchTray()
 			wg.Go(func() {
 				poll(ctx, "NetBox", trayEvery, func() error {

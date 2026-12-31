@@ -10,7 +10,10 @@
 <script src="app.js" defer></script>
 </head>
 <body>
-<nav id="links" class="band" aria-label="Tools"></nav>
+<div class="bar band">
+  <nav id="tabs" aria-label="Pages" hidden><a href="." aria-current="page">Dashboard</a><a href="setup.html">Setup</a></nav>
+  <nav id="links" aria-label="Tools"></nav>
+</div>
 <header id="hero" class="band">
   <div>
     <h1 id="state" aria-live="polite">Loading</h1>

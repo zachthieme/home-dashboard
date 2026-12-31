@@ -164,6 +164,7 @@ type Server struct {
 	store   *store.Store
 	history Historian // nil: no charts
 	links   []LinkGroup
+	setup   *setup // nil: no Setup tab
 
 	mu       sync.Mutex
 	gw       Gateway
@@ -434,7 +435,8 @@ func (s *Server) data(w http.ResponseWriter, r *http.Request) {
 		Repos    []Repo        `json:"repos"`
 		Activity Activity      `json:"activity"`
 		Alerts   Alerts        `json:"alerts"`
-	}{now, int(rg.step.Seconds()), s.store.Status(), gw, cluster, hist, histOK, s.links, repos, act, al})
+		Setup    bool          `json:"setup"` // there's a Setup tab
+	}{now, int(rg.step.Seconds()), s.store.Status(), gw, cluster, hist, histOK, s.links, repos, act, al, s.setup != nil})
 	if err != nil {
 		slog.Debug("send data", "err", err)
 	}
@@ -451,6 +453,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/data", s.data)
 	mux.HandleFunc("GET /api/stream", s.stream)
 	mux.HandleFunc("GET /metrics", s.metrics)
+	s.setupRoutes(mux)
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte("ok\n")) })
 	mux.Handle("GET /", http.FileServerFS(files))
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

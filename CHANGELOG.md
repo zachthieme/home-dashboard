@@ -3,6 +3,8 @@
 ### Collected changes — December 31, 2026
 
 **New features:**
+- [ops] A Setup tab installs Talos on a Pi over the network, or checks its drives first, and shows the progress. Starting needs a password.
+- [ops] The Setup tab can scan the network into NetBox right away.
 - [user] The cluster is drawn as the Pi tray in the rack, coloured by temperature. Clicking a Pi shows its CPU, memory, disk, uptime and what runs on it.
 - [user] A list of apps shows whether each is up and how much memory it uses, and a bar shows what the cluster's memory goes to.
 - [user] A strip shows what needs attention, and only then: a Pi that's down and what ran on it, an app that's down, a pod that can't start, a failed job, a hot Pi or a nearly full disk.
