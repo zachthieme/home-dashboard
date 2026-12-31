@@ -119,6 +119,27 @@ func (c *Client) Instant(ctx context.Context, query string, at time.Time) (*floa
 	return nil, nil
 }
 
+// Sample is one series' value now, with its labels.
+type Sample struct {
+	Labels map[string]string
+	Value  float64
+}
+
+// Vector returns every series a query finds now.
+func (c *Client) Vector(ctx context.Context, query string) ([]Sample, error) {
+	res, err := c.get(ctx, "/api/v1/query", url.Values{"query": {query}})
+	if err != nil {
+		return nil, err
+	}
+	out := make([]Sample, 0, len(res))
+	for _, r := range res {
+		if _, v, ok := value(r.Value); ok {
+			out = append(out, Sample{r.Metric, v})
+		}
+	}
+	return out, nil
+}
+
 func dur(d time.Duration) string { return strconv.Itoa(int(d.Seconds())) + "s" }
 
 // The charts' queries, over each round's own result. %s is the step.

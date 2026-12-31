@@ -80,14 +80,46 @@ h3 { font-size: 19px; font-weight: 700; line-height: 1.25; }
 
 #notice { padding-top: 12px; padding-bottom: 12px; background: #ffd0a1; font-weight: 500; }
 #cluster { padding-top: 30px; padding-bottom: 36px; }
-#nodes { display: flex; flex-wrap: wrap; gap: 26px 20px; margin-top: 18px; font-size: 14px; }
-#nodes section { min-width: 0; }
-#nodes section > div { display: grid; grid-template-columns: repeat(auto-fill, minmax(110px, 1fr)); gap: 18px 20px; margin-top: 10px; padding-top: 12px; border-top: 1px solid var(--rule); }
-#nodes b { display: block; font-size: 17px; font-weight: 700; overflow-wrap: anywhere; }
-#nodes .bad { color: var(--bad); font-weight: 700; }
+#attention { display: grid; gap: 6px; padding-top: 14px; padding-bottom: 14px; background: #ffd0a1; font-size: 17px; }
+
+/* The machines, drawn as they sit in the rack. Colour is temperature. */
+#tray { display: flex; flex-wrap: wrap; gap: 18px 20px; margin-top: 16px; padding: 16px clamp(10px, 1.6vw, 20px) 20px; background: var(--band); }
+#tray section { min-width: 0; }
+#tray h3 { margin-bottom: 8px; font-size: 15px; font-weight: 500; color: #cfe3e1; }
+#tray section > div { display: grid; gap: 6px; }
+.slot { min-width: 0; display: flex; flex-direction: column; gap: 2px; padding: 8px clamp(5px, .7vw, 8px) 10px; border: 2px solid #46707a; color: #cfe3e1; text-align: left; outline: 3px solid transparent; outline-offset: 2px; }
+.slot[aria-pressed=true] { outline-color: #f4faf8; }
+.slot:focus-visible { outline: 3px dotted #ffd0a1; }
+.slot.warm { border-color: transparent; color: var(--ink); }
+.slot.dead { border: 2px dashed var(--alert); color: var(--alert); }
+.slot small { font-size: 13px; min-height: 18px; }
+.slot b { font-size: 16px; font-weight: 700; overflow: hidden; text-overflow: ellipsis; }
+.slot strong { font-size: clamp(16px, calc(10px + 1.5vw), 28px); font-weight: 800; line-height: 1.15; letter-spacing: -.02em; }
+.slot svg { max-width: 92px; margin-top: 14px; fill: none; stroke: currentColor; stroke-width: 2; }
+#tray-key { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; margin-top: 8px; font-size: 14px; color: var(--ink-2); }
+#tray-key i { width: 150px; height: 12px; background: linear-gradient(90deg, #8fd0c5, #ffd0a1 66%, #ff9a83); }
+#machine { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr)); gap: 18px 36px; align-items: start; margin-top: 20px; padding-bottom: 26px; border-bottom: 1px solid var(--rule); font-size: 15px; }
+#machine h3 { overflow-wrap: anywhere; }
+#machine p { color: var(--ink-2); } #machine p.runs { color: var(--ink); }
+#machine .row { display: flex; justify-content: space-between; } #machine b { font-weight: 700; }
+#cluster-more { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 400px), 1fr)); gap: 32px 56px; margin-top: 26px; }
+#cluster-more > section { min-width: 0; }
+#apps { table-layout: fixed; margin-top: 12px; }
+#apps th, #apps td { padding: 10px 12px 10px 0; text-align: left; font-size: 17px; font-weight: 400; }
+#apps thead th { padding: 0 12px 6px 0; border-color: var(--ink-2); font-size: 14px; color: var(--ink-2); }
+#apps th:first-child { width: 50%; } #apps :is(th, td):last-child { padding-right: 0; text-align: right; }
+#apps a { color: inherit; text-underline-offset: 4px; } #apps b { font-weight: 700; }
+#apps small { display: block; font-size: 14px; color: var(--ink-2); }
+#apps .up { color: var(--teal); font-weight: 700; } #apps .down, #apps .partly { color: var(--bad); font-weight: 700; }
+.shares { height: 34px; margin: 14px 0 12px; background: var(--track); }
+.share0 { fill: #17616b; } .share1 { fill: #6d7f9c; } .share2 { fill: #e09a5f; } .share3 { fill: #8fd0c5; } .share4 { fill: #0d2b31; }
+#memory li { display: flex; align-items: center; gap: 10px; padding: 5px 0; } #memory li svg { width: 14px; height: 14px; } #memory li b { margin-left: auto; font-weight: 700; }
+#memory p { color: var(--ink-2); font-size: 15px; }
 .meter { height: 12px; margin: 6px 0 3px; background: var(--track); }
-.cpu { fill: var(--teal); } .mem { fill: #e09a5f; }
-.stale .cpu { fill: #74797a; } .stale .mem { fill: #a3a8a8; }
+.cpu { fill: var(--teal); } .mem { fill: #e09a5f; } .disk { fill: #6d7f9c; }
+.stale .cpu, .stale .disk { fill: #74797a; } .stale .mem { fill: #a3a8a8; }
+.stale .slot.warm { background: #a3a8a8 !important; } .stale .shares rect, .stale #memory li rect { filter: grayscale(1); }
+#cluster.stale #apps :is(.up, .down, .partly) { color: var(--ink-2); }
 
 #history { padding-top: 28px; padding-bottom: 56px; border-top: 1px solid var(--rule); }
 .head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 4px 24px; }

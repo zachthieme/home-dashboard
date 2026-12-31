@@ -260,28 +260,144 @@ function meter(cls, percent, label) {
   return [g, label];
 }
 
+const HOT = 80; // °C: around here a Pi slows itself down
+const FULL = 85; // % of a disk
+// Green when cool, through apricot at 70°, to coral at 80°.
+function heat(t) {
+  const mix = (a, b, f) => `rgb(${a.map((v, i) => Math.round(v + (b[i] - v) * Math.max(0, Math.min(1, f)))).join(', ')})`;
+  return t < 70 ? mix([143, 208, 197], [255, 208, 161], (t - 50) / 20) : mix([255, 208, 161], [255, 154, 131], (t - 70) / 10);
+}
+const bytes = v => v == null ? '–' : v >= 2 ** 30 ? `${(v / 2 ** 30).toFixed(1)} GB` : `${Math.round(v / 2 ** 20)} MB`;
+const degrees = v => v == null ? '–' : `${Math.round(v)}°`;
+const board = () => { // a Pi seen from the front: network port, then USB ports
+  const s = svg('svg', { viewBox: '0 0 80 34', 'aria-hidden': 'true' });
+  s.append(svg('path', { d: 'M1 5h22v28H1zM29 1h20v32H29zM55 1h20v32H55zM6 33v-9h12v9M29 17h20M55 17h20' }));
+  return s;
+};
+
+// Every machine in rack order, with what's known about it. Without NetBox's
+// layout it's the cluster's nodes, control plane first.
+function machines(c) {
+  const nodes = new Map(c.nodes.map(n => [n.name, n])), out = [];
+  for (const s of c.tray.slots || []) {
+    const node = nodes.get(s.device);
+    nodes.delete(s.device);
+    out.push({ slot: s.number, name: s.device, node, group: !s.device ? 'Empty' : !node ? 'Not in the cluster' : node.controlPlane ? 'Control plane' : 'Workers' });
+  }
+  const placed = out.length > 0;
+  for (const node of nodes.values()) out.push({ name: node.name, node, group: placed ? 'Not in the tray' : node.controlPlane ? 'Control plane' : 'Workers' });
+  // Most nodes here are called talos-something, so a shared start says nothing.
+  const start = n => n.slice(0, n.indexOf('-') + 1);
+  const short = n => c.nodes.filter(o => start(o.name) === start(n)).length > 1 ? n.slice(start(n).length).split('-')[0] : n;
+  for (const m of out) {
+    m.id = m.slot ? `slot ${m.slot}` : m.name;
+    m.short = m.node ? short(m.name) : m.name;
+    m.read = c.readings?.[m.name] || {};
+    m.dead = m.node && !m.node.ready;
+    m.title = m.slot ? `Slot ${m.slot} (${m.short})` : m.short;
+    if (m.node) { m.read = { ...m.read, cpu: m.read.cpu ?? m.node.cpu, mem: m.read.mem ?? m.node.mem }; }
+  }
+  return out;
+}
+
+const list = names => names.length < 2 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`;
+const few = names => names.length > 5 ? [...names.slice(0, 4), `${names.length - 4} more`] : names;
+
+// What needs a person, worst first.
+function attention(c, all) {
+  const out = [], add = (what, more = '') => out.push([what, more]);
+  for (const m of all.filter(m => m.dead)) {
+    const since = m.node.since ? Date.parse(m.node.since) : NaN, runs = c.runs?.[m.name] || [];
+    add(`${m.title} stopped answering${since > 0 ? ` ${ago(Math.max(60, Math.floor((Date.now() - since) / 60000) * 60)).replace(' 0s', '')}` : ''}.`, runs.length ? `${list(few(runs))} ${runs.length > 1 ? 'were' : 'was'} running on it.` : '');
+  }
+  for (const a of c.apps || []) if (a.status !== 'up') add(`${a.name} is ${a.status === 'down' ? 'down' : 'partly down'}.`);
+  for (const t of c.trouble || []) add(t.reason === 'failed' ? `The job ${t.name} failed.` : `${t.name} can’t start.`, t.reason === 'failed' ? `It’s in ${t.namespace}.` : `It’s in ${t.namespace}: ${t.reason}.`);
+  for (const m of all) {
+    if (m.dead) continue;
+    if (m.read.temp >= HOT) add(`${m.title} is at ${degrees(m.read.temp)}.`, 'It may be slowing itself down.');
+    if (m.read.disk >= FULL) add(`${m.title}’s disk is ${whole(m.read.disk)} full.`);
+  }
+  return out;
+}
+
+let chosen = null, hottest = null; // which machine's details show: the one clicked, else one that's down, else the hottest at first
 function renderCluster() {
   const c = data.cluster, stale = isStale() || !c.ok;
   $('cluster').hidden = !c.configured;
   if (!c.configured) return;
+  const shown = JSON.stringify([c, stale, chosen, Math.floor(Date.now() / 60000)]); // "3 min ago" has to move on
+  if (renderCluster.shown === shown) return;
+  renderCluster.shown = shown;
   $('cluster').classList.toggle('stale', stale);
-  if (!c.updated) { $('cluster-title').textContent = c.ok || !data.status.lastCheck ? 'Reading the cluster' : 'The cluster isn’t answering'; $('nodes').replaceChildren(); return; }
-  const up = c.nodes.filter(n => n.ready).length, all = c.nodes.length;
-  const nodes = up === all ? `${stale ? '' : 'All '}${plural(all, 'node')} ready` : `${up} of ${plural(all, 'node')} ready`;
-  const pods = c.podsReady === c.pods ? `${plural(c.pods, 'pod')} running` : `${c.podsReady} of ${plural(c.pods, 'pod')} running`;
-  $('cluster-title').textContent = `${stale ? `At ${when(new Date(c.updated))}: ` : ''}${nodes}, ${pods}`;
-  // Every node here is called talos-something, so the shared start says nothing.
-  const first = all > 1 ? c.nodes[0].name.slice(0, c.nodes[0].name.indexOf('-') + 1) : '';
-  const cut = c.nodes.every(n => n.name.startsWith(first)) ? first.length : 0;
-  const group = (name, nodes) => {
-    if (!nodes.length) return [];
-    const box = el('section', {}, el('h3', { textContent: name }), el('div', {}, ...nodes.map(n => el('div', {}, el('b', { textContent: n.name.slice(cut) }),
-      n.ready ? '' : el('span', { className: 'bad', textContent: 'not ready' }),
-      ...meter('cpu', n.cpu, `CPU ${whole(n.cpu)}`), ...meter('mem', n.mem, `Memory ${whole(n.mem)}`)))));
-    box.style.flex = `${nodes.length} 1 ${nodes.length * 130 - 20}px`; // so nodes are equally wide in both
-    return [box];
-  };
-  $('nodes').replaceChildren(...group('Control plane', c.nodes.filter(n => n.controlPlane)), ...group('Workers', c.nodes.filter(n => !n.controlPlane)));
+  if (!c.updated) {
+    $('cluster-title').textContent = c.ok || !data.status.lastCheck ? 'Reading the cluster' : 'The cluster isn’t answering';
+    for (const id of ['tray', 'tray-key', 'machine', 'cluster-more', 'attention']) $(id).hidden = true;
+    return;
+  }
+  for (const id of ['tray', 'tray-key', 'machine', 'cluster-more']) $(id).hidden = false;
+  const up = c.nodes.filter(n => n.ready).length, total = c.nodes.length;
+  const title = up === total ? `${stale ? '' : 'All '}${total} Kubernetes nodes ready` : `${up} of ${total} Kubernetes nodes ready`;
+  $('cluster-title').textContent = `${stale ? `At ${when(new Date(c.updated))}: ` : ''}${title}`;
+
+  const all = machines(c), temp = m => m.dead ? -1 : m.read.temp ?? -1;
+  const issues = stale ? [] : attention(c, all);
+  $('attention').hidden = !issues.length;
+  $('attention').replaceChildren(...issues.map(([what, more]) => el('li', {}, el('b', { textContent: what }), more ? ` ${more}` : '')));
+  hottest ??= all.length ? all.reduce((a, b) => temp(b) > temp(a) ? b : a).id : null;
+  const now = all.find(m => m.id === chosen) || all.find(m => m.dead) || all.find(m => m.id === hottest) || all[0];
+
+  // Neighbours of a kind share a heading.
+  const groups = [];
+  for (const m of all) (groups.at(-1)?.[0].group === m.group ? groups.at(-1) : groups[groups.push([]) - 1]).push(m);
+  const focus = document.activeElement?.dataset?.machine;
+  $('tray').replaceChildren(...groups.map(g => {
+    const row = el('div', {}, ...g.map(m => {
+      const warm = !m.dead && m.read.temp != null, state = m.dead ? 'Down' : degrees(m.read.temp);
+      const b = el('button', { type: 'button', className: `slot ${m.dead ? 'dead' : warm ? 'warm' : ''}`, ariaPressed: String(m === now), onclick: () => { chosen = m.id; renderCluster(); },
+        ariaLabel: [m.slot && `Slot ${m.slot}`, m.name || 'empty', m.dead ? 'not answering' : warm ? `${Math.round(m.read.temp)} degrees` : ''].filter(Boolean).join(', ') },
+      el('small', { textContent: m.slot || '' }), el('b', { textContent: m.short || 'Empty' }), el('strong', { textContent: m.name ? state : '' }), ...(m.name ? [board()] : []));
+      b.dataset.machine = m.id;
+      if (warm) b.style.background = heat(m.read.temp);
+      return b;
+    }));
+    row.style.gridTemplateColumns = `repeat(${g.length}, minmax(0, 1fr))`;
+    const box = el('section', {}, el('h3', { textContent: g.length === 1 && g[0].group === 'Not in the cluster' ? 'Outside' : g[0].group }), row);
+    box.style.flex = `${g.length} 1 ${g.length * 64 - 6}px`; // so all slots are equally wide
+    return box;
+  }));
+  if (focus) [...$('tray').querySelectorAll('button')].find(b => b.dataset.machine === focus)?.focus({ preventScroll: true });
+
+  const t = c.tray, layout = !t.configured ? '' : t.refused ? 'NetBox refused, so the layout may be missing or old. Check the dashboard’s token.' : t.ok ? '' : t.updated ? `NetBox isn’t answering. The layout is from ${when(new Date(t.updated))}.` : 'NetBox isn’t answering, so the slots aren’t known.';
+  $('tray-key').replaceChildren(...(c.metricsOk ? ['Cool, 50°', el('i', { ariaHidden: 'true' }), `${HOT}°, where a Pi slows itself down`] : ['The temperatures can’t be read from VictoriaMetrics right now.']), ...(layout ? [el('span', { textContent: layout })] : []));
+
+  const r = now?.dead ? {} : now?.read || {}, runs = c.runs?.[now?.name] || [];
+  const about = [now?.slot && `Slot ${now.slot}`, now?.dead ? 'not answering' : r.drive, now?.name && !now.node ? 'not in the cluster' : '', r.boot && `up ${span(Date.now() / 1000 - r.boot).replace(/ \d+s$/, '')}`].filter(Boolean).join(', ');
+  const bar = (name, cls, v) => el('div', {}, el('div', { className: 'row' }, name, el('b', { textContent: whole(v) })), meter(cls, v)[0]);
+  $('machine').replaceChildren(...(now ? [el('div', {}, el('h3', { textContent: now.name || 'Empty slot' }), el('p', { textContent: about })),
+    bar('CPU', 'cpu', r.cpu), bar('Memory', 'mem', r.mem), bar('Disk', 'disk', r.disk),
+    el('p', { className: 'runs' }, el('b', { textContent: !now.node ? 'Outside the cluster' : now.dead ? 'Was running' : 'Running here' }), el('br'),
+      now.node ? few(runs).join(', ') || 'Nothing of its own' : r.temp == null ? 'It isn’t monitored yet.' : 'Its apps aren’t listed.')] : []));
+
+  const links = data.links.flatMap(g => g.links), more = [];
+  if (c.apps?.length) more.push(el('section', {}, el('h3', { textContent: 'Apps' }), el('table', { id: 'apps' },
+    el('thead', {}, el('tr', {}, ...['App', 'Status', 'Memory'].map(h => el('th', { scope: 'col', textContent: h })))),
+    el('tbody', {}, ...c.apps.map(a => {
+      const link = links.find(l => l.name === a.name), note = a.note || link?.note;
+      return el('tr', {}, el('th', { scope: 'row' }, el('b', {}, link ? el('a', { href: link.url, textContent: a.name }) : a.name), ...(note ? [el('small', { textContent: note })] : [])),
+        el('td', { className: a.status, textContent: { up: 'Up', partly: 'Partly up', down: 'Down' }[a.status] }), el('td', { textContent: bytes(a.mem) }));
+    })))));
+  if (c.memory) {
+    const m = c.memory, text = `${(m.used / 2 ** 30).toFixed(1)} of ${bytes(m.total)} in use${m.nodes < total ? ` on the ${plural(m.nodes, 'node')} that answer${m.nodes === 1 ? 's' : ''}` : ''}`;
+    const s = svg('svg', { class: 'shares', viewBox: '0 0 1000 34', preserveAspectRatio: 'none', role: 'img', 'aria-label': text });
+    let x = 0;
+    m.shares.forEach((p, i) => { const w = p.bytes / m.total * 1000; s.append(svg('rect', { class: `share${i}`, x, width: Math.max(1, w - 3), height: 34 })); x += w; });
+    more.push(el('section', { id: 'memory' }, el('h3', { textContent: 'Memory' }), el('p', { textContent: text }), s, el('ul', {}, ...m.shares.map((p, i) => {
+      const k = svg('svg', { viewBox: '0 0 14 14', 'aria-hidden': 'true' });
+      k.append(svg('rect', { class: `share${i}`, width: 14, height: 14 }));
+      return el('li', {}, k, p.name, el('b', { textContent: bytes(p.bytes) }));
+    }))));
+  }
+  $('cluster-more').replaceChildren(...more);
 }
 
 const githubTrouble = r => r.refused ? 'GitHub refused. Check the dashboard’s token.' : 'The dashboard can’t read it from GitHub.';

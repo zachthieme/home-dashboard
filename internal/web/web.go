@@ -17,8 +17,10 @@ import (
 	"time"
 
 	"github.com/zachthieme/home-dashboard/internal/alerts"
+	"github.com/zachthieme/home-dashboard/internal/fleet"
 	"github.com/zachthieme/home-dashboard/internal/github"
 	"github.com/zachthieme/home-dashboard/internal/kube"
+	"github.com/zachthieme/home-dashboard/internal/netbox"
 	"github.com/zachthieme/home-dashboard/internal/ntfy"
 	"github.com/zachthieme/home-dashboard/internal/store"
 	"github.com/zachthieme/home-dashboard/internal/unifi"
@@ -91,6 +93,17 @@ type Cluster struct {
 	OK         bool      `json:"ok"`
 	Updated    time.Time `json:"updated,omitzero"`
 	kube.Health
+	fleet.View
+	Tray Tray `json:"tray"`
+}
+
+// Tray is where each machine sits, as NetBox has it.
+type Tray struct {
+	Configured bool          `json:"configured"`
+	OK         bool          `json:"ok"`
+	Refused    bool          `json:"refused"`
+	Updated    time.Time     `json:"updated,omitzero"`
+	Slots      []netbox.Slot `json:"slots"`
 }
 
 // Repo is one repository's open issues.
@@ -294,14 +307,33 @@ func (s *Server) SetIssues(at time.Time, repo string, found github.Issues, err e
 }
 
 // SetCluster records a cluster reading, or that one failed.
-func (s *Server) SetCluster(at time.Time, h kube.Health, err error) {
+func (s *Server) SetCluster(at time.Time, h kube.Health, v fleet.View, err error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if err != nil {
 		s.cluster.OK = false // keep the old numbers; the page marks them as stale
 		return
 	}
-	s.cluster = Cluster{Configured: true, OK: true, Updated: at, Health: h}
+	s.cluster = Cluster{Configured: true, OK: true, Updated: at, Health: h, View: v, Tray: s.cluster.Tray}
+}
+
+// WatchTray says that NetBox is asked where the machines sit.
+func (s *Server) WatchTray() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.cluster.Tray = Tray{Configured: true, Slots: []netbox.Slot{}}
+}
+
+// SetTray records where the machines sit, or that reading it failed.
+func (s *Server) SetTray(at time.Time, slots []netbox.Slot, err error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	t := &s.cluster.Tray
+	if err != nil { // keep the last layout: machines rarely move
+		t.OK, t.Refused = false, errors.Is(err, netbox.ErrRefused)
+		return
+	}
+	*t = Tray{Configured: true, OK: true, Updated: at, Slots: slots}
 }
 
 // SetGateway records a UniFi reading, or that one failed.

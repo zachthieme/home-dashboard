@@ -1,6 +1,6 @@
 # home-dashboard
 
-One page that shows whether the home internet is up, any alerts that are firing, with up to 7 days of latency, failed checks, traffic and gateway load, the health of the Kubernetes cluster, open GitHub issues, and links to other home services. It says how old its data is, and stops saying "Online" when that data is out of date. One Go binary with no dependencies.
+One page that shows whether the home internet is up, any alerts that are firing, with up to 7 days of latency, failed checks, traffic and gateway load, the Kubernetes cluster drawn as it sits in its rack, with temperatures and apps, open GitHub issues, and links to other home services. It says how old its data is, and stops saying "Online" when that data is out of date. One Go binary with no dependencies.
 
 It publishes what it measures at `/metrics` (Prometheus format) and keeps no history of its own: VictoriaMetrics collects the metrics, and the charts are drawn from what it keeps. Grafana and alert rules see the same numbers.
 
@@ -10,7 +10,9 @@ It publishes what it measures at `/metrics` (Prometheus format) and keeps no his
 |---|---|
 | Up/down, latency, failed checks | The dashboard connects to three public servers every minute. This needs nothing from UniFi. |
 | Traffic, gateway CPU and memory, clients, last speed test, each UniFi device's state and firmware | The UDM's Network app, every 5 minutes, using an API key |
-| Nodes, pods, node CPU and memory | The Kubernetes API, every 5 minutes, read-only. CPU and memory need metrics-server. |
+| Which nodes are up, and how the apps are doing | The Kubernetes API, every 5 minutes, read-only |
+| Temperature, CPU, memory, disk and uptime of each machine; memory by app; failed jobs | VictoriaMetrics (`METRICS_URL`), every 5 minutes, from node-exporter, cAdvisor and kube-state-metrics. Without them, CPU and memory come from metrics-server and the rest is left out. |
+| Which slot each machine is in | NetBox, every 5 minutes: the bays of the device named in `NETBOX_TRAY` |
 | Firing alerts | Alertmanager's API, every 5 minutes (ntfy gets them straight from Alertmanager). Silenced and inhibited alerts are left out, and so are Watchdog and InfoInhibitor, which fire on purpose. |
 | Open issues | GitHub's API, every 5 minutes, using a token for private repos |
 | Contribution graph | The public GitHub profile page, every 5 minutes. The API leaves out private work in repos the token can't see. If GitHub changes the page, the graph stops updating and says so. |
@@ -18,6 +20,9 @@ It publishes what it measures at `/metrics` (Prometheus format) and keeps no his
 
 - **Alerts:** a bell at the left of the links bar shows how many are firing (red if any is critical, amber otherwise, `?` if Alertmanager stops answering). Clicking it opens the list.
 - **Outage:** every server fails twice in a row (about 2 minutes) while the gateway still answers. If the gateway doesn't answer either, the page says "Can't tell", because the fault is inside the network.
+- **The tray:** a machine is matched to its slot by name, so a node must have the same name in NetBox. One that NetBox doesn't have in the tray is listed beside it as "Not in the tray". If NetBox stops answering, the last layout stays; after a restart without NetBox, the nodes show without slots. A machine outside the cluster shows its temperature if VictoriaMetrics collects node-exporter from it.
+- **Needs attention:** a strip that shows only when something is wrong: a node that stopped answering (and what ran on it), an app that isn't fully up, a pod that can't start, a job that failed in the last day, a machine at 80 °C or more, or a disk at least 85% full.
+- **Memory by app** is approximate: "Operating system" is what's in use that no pod accounts for.
 - **UniFi API:** Ubiquiti's documented API has no WAN latency, speed test or traffic history, so this uses the endpoints behind the UniFi web app (`stat/health` and `stat/device`). A UniFi update could change them. The internet checks would keep working.
 - **History:** VictoriaMetrics keeps it (30 days in theverse-lab; the page shows up to 7). A restart loses nothing. If it can't be reached, the charts are empty and the page says so; the live status keeps working. After a restart, "Online since" is read back from the metrics.
 - **Metrics:** `home_probe_*` and `home_internet_up` for the checks; `unifi_up`, `unifi_wan_*_bits_per_second`, `unifi_gateway_*_percent`, `unifi_clients`, `unifi_speedtest_*`, and per device `unifi_device_connected`, `unifi_device_uptime_seconds` and `unifi_device_info` (firmware). UniFi values disappear while UniFi can't be read, and `unifi_up` goes to 0.
@@ -28,6 +33,10 @@ It publishes what it measures at `/metrics` (Prometheus format) and keeps no his
 |---|---|---|
 | `LINKS` | none | One `Name=URL` per line, optionally followed by ` \| ` and a short note. A `[Group]` line starts a new menu. |
 | `KUBE_URL` | none | A Kubernetes API that needs no login, such as `kubectl proxy`. Inside a cluster, leave it out: the pod's service account is used, and needs to `list` nodes, pods and `nodes.metrics.k8s.io`. |
+| `APPS` | none | Apps to show the state of, one `Name=namespace` or `Name=namespace/pod-prefix` per line, optionally followed by ` \| ` and a note. The link and note come from the entry in `LINKS` with the same name. |
+| `NETBOX_URL`, `NETBOX_TOKEN` | none | Where to read the tray's layout, such as `http://netbox.netbox.svc`, and a token that can view device bays and devices |
+| `NETBOX_HOST` | none | The host name to ask NetBox for, if it doesn't accept the one in `NETBOX_URL` |
+| `NETBOX_TRAY` | `Pi tray` | The NetBox device whose bays hold the machines. Each bay's name must end with its number. |
 | `ALERTMANAGER_URL` | none | An Alertmanager to show firing alerts from, such as `http://alertmanager:9093`. Without it there's no alerts section. |
 | `ALERTS_LINK` | none | Where "See all alerts" goes, such as Grafana's alerting page |
 | `NTFY_TOPIC_URL` | none | An ntfy topic to follow, such as `https://ntfy.sh/<topic>`: the bell lists its last 12 hours of notifications (Alertmanager's and anything else sent there, like UniFi alarms), and a new one refreshes the firing list at once. Needs `ALERTMANAGER_URL`. The topic name is a secret: set it from a Kubernetes Secret. |

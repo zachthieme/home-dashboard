@@ -8,13 +8,13 @@ import (
 )
 
 const nodes = `{"items":[
- {"metadata":{"name":"b"},"status":{"allocatable":{"cpu":"2","memory":"1000Ki"},"conditions":[{"type":"Ready","status":"Unknown"}]}},
+ {"metadata":{"name":"b"},"status":{"allocatable":{"cpu":"2","memory":"1000Ki"},"conditions":[{"type":"Ready","status":"Unknown","lastTransitionTime":"2026-12-31T10:00:00Z"}]}},
  {"metadata":{"name":"z","labels":{"node-role.kubernetes.io/control-plane":""}},"status":{"allocatable":{"cpu":"4000m","memory":"2Mi"},"conditions":[{"type":"DiskPressure","status":"False"},{"type":"Ready","status":"True"}]}}]}`
 
 const pods = `{"items":[
- {"status":{"phase":"Running","conditions":[{"type":"Ready","status":"True"}]}},
+ {"metadata":{"name":"web-5d9-x1","namespace":"app","deletionTimestamp":"2026-12-31T10:05:00Z","ownerReferences":[{"kind":"ReplicaSet","name":"my-web-5d9"}]},"spec":{"nodeName":"z"},"status":{"phase":"Running","conditions":[{"type":"Ready","status":"True"}]}},
  {"status":{"phase":"Running","conditions":[{"type":"Ready","status":"False"}]}},
- {"status":{"phase":"Pending"}},
+ {"metadata":{"name":"db-0","ownerReferences":[{"kind":"StatefulSet","name":"my-db"}]},"status":{"phase":"Pending","initContainerStatuses":[{"state":{}}],"containerStatuses":[{"state":{"waiting":{"reason":"ImagePullBackOff"}}}]}},
  {"status":{"phase":"Succeeded","conditions":[{"type":"Ready","status":"False"}]}}]}`
 
 const usage = `{"items":[{"metadata":{"name":"z"},"usage":{"cpu":"1000000000n","memory":"512Ki"}}]}`
@@ -47,6 +47,15 @@ func TestHealth(t *testing.T) {
 	}
 	if n := h.Nodes[0]; n.CPU == nil || n.Mem == nil || math.Abs(*n.CPU-25) > 0.01 || math.Abs(*n.Mem-25) > 0.01 {
 		t.Errorf("got usage %v, %v, want 25%% of each", n.CPU, n.Mem)
+	}
+	if h.Nodes[1].Since.Hour() != 10 {
+		t.Errorf("got %v as when the node stopped answering", h.Nodes[1].Since)
+	}
+	if want := (Pod{Name: "web-5d9-x1", Namespace: "app", Node: "z", Kind: "ReplicaSet", Workload: "my-web", Ready: true, Leaving: true}); len(h.All) != 3 || h.All[0] != want {
+		t.Errorf("got pods %+v, want the first to be %+v", h.All, want)
+	}
+	if p := h.All[2]; p.Workload != "my-db" || p.Stuck != "ImagePullBackOff" {
+		t.Errorf("got %+v, want my-db stuck on its image", p)
 	}
 	if h.Nodes[1].CPU != nil {
 		t.Error("a node without metrics must have no usage")

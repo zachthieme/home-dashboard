@@ -16,9 +16,11 @@ import (
 	"time"
 
 	"github.com/zachthieme/home-dashboard/internal/alerts"
+	"github.com/zachthieme/home-dashboard/internal/fleet"
 	"github.com/zachthieme/home-dashboard/internal/github"
 	"github.com/zachthieme/home-dashboard/internal/history"
 	"github.com/zachthieme/home-dashboard/internal/kube"
+	"github.com/zachthieme/home-dashboard/internal/netbox"
 	"github.com/zachthieme/home-dashboard/internal/ntfy"
 	"github.com/zachthieme/home-dashboard/internal/probe"
 	"github.com/zachthieme/home-dashboard/internal/store"
@@ -33,6 +35,7 @@ const (
 	kubeEvery    = 5 * time.Minute
 	alertsEvery  = 5 * time.Minute // the bell; ntfy gets alerts from Alertmanager straight away
 	githubEvery  = 5 * time.Minute
+	trayEvery    = 5 * time.Minute
 	resumeRetry  = 30 * time.Second
 )
 
@@ -61,6 +64,10 @@ func run() error {
 	repos, err := github.ParseRepos(os.Getenv("GITHUB_REPOS"))
 	if err != nil {
 		return fmt.Errorf("read GITHUB_REPOS: %w", err)
+	}
+	apps, err := fleet.ParseApps(os.Getenv("APPS"))
+	if err != nil {
+		return fmt.Errorf("read APPS: %w", err)
 	}
 	login := env("GITHUB_USER", "")
 	st := store.New()
@@ -113,7 +120,20 @@ func run() error {
 		wg.Go(func() { pollUnifi(ctx, console, srv) })
 	}
 	if cluster != nil {
-		wg.Go(func() { pollCluster(ctx, cluster, srv) })
+		wg.Go(func() { pollCluster(ctx, cluster, hist, apps, srv) })
+		if u := env("NETBOX_URL", ""); u != "" {
+			nb, tray := netbox.New(u, env("NETBOX_HOST", ""), env("NETBOX_TOKEN", "")), env("NETBOX_TRAY", "Pi tray")
+			srv.WatchTray()
+			wg.Go(func() {
+				poll(ctx, "NetBox", trayEvery, func() error {
+					slots, err := nb.Slots(ctx, tray)
+					if ctx.Err() == nil {
+						srv.SetTray(time.Now(), slots, err)
+					}
+					return err
+				})
+			})
+		}
 	}
 	gh := github.New(env("GITHUB_API_URL", "https://api.github.com"), env("GITHUB_TOKEN", ""))
 	for _, repo := range repos {
@@ -229,17 +249,52 @@ func pollUnifi(ctx context.Context, c *unifi.Client, srv *web.Server) {
 	}
 }
 
-// pollCluster reads the cluster's health until ctx ends.
-func pollCluster(ctx context.Context, c *kube.Client, srv *web.Server) {
+// poll calls read, which stores what it finds, until ctx ends.
+func poll(ctx context.Context, what string, every time.Duration, read func() error) {
+	tick := time.NewTicker(every)
+	defer tick.Stop()
+	failing := false
+	for {
+		err := read()
+		if ctx.Err() != nil {
+			return
+		}
+		switch {
+		case err != nil && !failing: // log the change, not every poll
+			slog.Warn("can't read "+what, "err", err)
+		case err == nil && failing:
+			slog.Info("reading " + what + " again")
+		}
+		failing = err != nil
+		select {
+		case <-ctx.Done():
+			return
+		case <-tick.C:
+		}
+	}
+}
+
+// pollCluster reads the cluster's health until ctx ends, and what its metrics
+// say if hist isn't nil. Without metrics the page still shows what's up.
+func pollCluster(ctx context.Context, c *kube.Client, hist *history.Client, apps []fleet.App, srv *web.Server) {
+	metricsFailing := false
 	tick := time.NewTicker(kubeEvery)
 	defer tick.Stop()
 	failing := false
 	for {
 		h, err := c.Health(ctx)
+		var m *fleet.Metrics
+		if hist != nil && err == nil {
+			var merr error
+			if m, merr = fleet.Read(ctx, hist); merr != nil && !metricsFailing && ctx.Err() == nil {
+				slog.Warn("can't read the machines' metrics", "err", merr)
+			}
+			metricsFailing = merr != nil
+		}
 		if ctx.Err() != nil {
 			return
 		}
-		srv.SetCluster(time.Now(), h, err)
+		srv.SetCluster(time.Now(), h, fleet.Build(h, m, apps), err)
 		switch {
 		case err != nil && !failing: // log the change, not every poll
 			slog.Warn("the cluster is not answering", "err", err)

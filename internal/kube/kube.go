@@ -1,10 +1,8 @@
-// Package kube reads node and pod health from the Kubernetes API, and keeps the
-// dashboard's history in one ConfigMap. It needs to list nodes, pods and node
-// metrics, and to get and patch that ConfigMap.
+// Package kube reads node and pod health from the Kubernetes API. It needs to
+// list nodes, pods and node metrics.
 package kube
 
 import (
-	"bytes"
 	"cmp"
 	"context"
 	"crypto/tls"
@@ -63,11 +61,24 @@ func InCluster() (*Client, error) {
 
 // Node is one machine. CPU and Mem are percentages, nil without metrics-server.
 type Node struct {
-	Name         string   `json:"name"`
-	ControlPlane bool     `json:"controlPlane"`
-	Ready        bool     `json:"ready"`
-	CPU          *float64 `json:"cpu"`
-	Mem          *float64 `json:"mem"`
+	Name         string `json:"name"`
+	ControlPlane bool   `json:"controlPlane"`
+	Ready        bool   `json:"ready"`
+	// Since is when Ready last changed: for a node that's down, when it stopped answering.
+	Since time.Time `json:"since,omitzero"`
+	CPU   *float64  `json:"cpu"`
+	Mem   *float64  `json:"mem"`
+}
+
+// Pod is one pod that hasn't finished.
+type Pod struct {
+	Name, Namespace, Node string
+	// Kind is what runs it (ReplicaSet, StatefulSet, DaemonSet, Job, Node), and
+	// Workload that thing's name, without the part a Deployment adds.
+	Kind, Workload string
+	Ready          bool
+	Leaving        bool   // being deleted, or stuck on a node that's gone
+	Stuck          string // why it can't start, such as CrashLoopBackOff
 }
 
 // Health is the state of the cluster. Finished pods aren't counted.
@@ -75,15 +86,40 @@ type Health struct {
 	Nodes     []Node `json:"nodes"`
 	Pods      int    `json:"pods"`
 	PodsReady int    `json:"podsReady"`
+	All       []Pod  `json:"-"`
 }
 
 type condition struct {
-	Type   string `json:"type"`
-	Status string `json:"status"`
+	Type   string    `json:"type"`
+	Status string    `json:"status"`
+	Since  time.Time `json:"lastTransitionTime"`
 }
 
-func ready(cs []condition) bool {
-	return slices.Contains(cs, condition{"Ready", "True"})
+func ready(cs []condition) (bool, time.Time) {
+	for _, c := range cs {
+		if c.Type == "Ready" {
+			return c.Status == "True", c.Since
+		}
+	}
+	return false, time.Time{}
+}
+
+type container struct {
+	State struct {
+		Waiting *struct {
+			Reason string `json:"reason"`
+		} `json:"waiting"`
+	} `json:"state"`
+}
+
+// stuck returns why a container can't start, leaving out the normal waits.
+func stuck(cs []container) string {
+	for _, c := range cs {
+		if w := c.State.Waiting; w != nil && w.Reason != "ContainerCreating" && w.Reason != "PodInitializing" {
+			return w.Reason
+		}
+	}
+	return ""
 }
 
 type amounts struct {
@@ -91,21 +127,13 @@ type amounts struct {
 	Memory string `json:"memory"`
 }
 
+// get decodes what the API has at path into out.
 func (c *Client) get(ctx context.Context, path string, out any) error {
-	return c.call(ctx, http.MethodGet, path, nil, out)
-}
-
-// call sends patch, if there is one, and decodes the answer into out unless
-// that is nil.
-func (c *Client) call(ctx context.Context, method, path string, patch []byte, out any) error {
-	req, err := http.NewRequestWithContext(ctx, method, c.base+path, bytes.NewReader(patch))
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.base+path, http.NoBody)
 	if err != nil {
 		return fmt.Errorf("build %s request: %w", path, err)
 	}
 	req.Header.Set("Accept", "application/json")
-	if patch != nil {
-		req.Header.Set("Content-Type", "application/merge-patch+json")
-	}
 	if c.tokenFile != "" {
 		token, err := os.ReadFile(c.tokenFile)
 		if err != nil {
@@ -120,9 +148,6 @@ func (c *Client) call(ctx context.Context, method, path string, patch []byte, ou
 	defer func() { _ = res.Body.Close() }()
 	if res.StatusCode != http.StatusOK {
 		return fmt.Errorf("call %s: %s", path, res.Status)
-	}
-	if out == nil {
-		return nil
 	}
 	if err := json.NewDecoder(io.LimitReader(res.Body, maxResponse)).Decode(out); err != nil {
 		return fmt.Errorf("decode %s: %w", path, err)
@@ -149,9 +174,23 @@ func (c *Client) Health(ctx context.Context) (Health, error) {
 	}
 	var pods struct {
 		Items []struct {
+			Metadata struct {
+				Name      string     `json:"name"`
+				Namespace string     `json:"namespace"`
+				Deleted   *time.Time `json:"deletionTimestamp"`
+				Owners    []struct {
+					Kind string `json:"kind"`
+					Name string `json:"name"`
+				} `json:"ownerReferences"`
+			} `json:"metadata"`
+			Spec struct {
+				Node string `json:"nodeName"`
+			} `json:"spec"`
 			Status struct {
 				Phase      string      `json:"phase"`
 				Conditions []condition `json:"conditions"`
+				Containers []container `json:"containerStatuses"`
+				Init       []container `json:"initContainerStatuses"`
 			} `json:"status"`
 		} `json:"items"`
 	}
@@ -177,8 +216,9 @@ func (c *Client) Health(ctx context.Context) (Health, error) {
 	for _, n := range nodes.Items {
 		_, cp := n.Metadata.Labels["node-role.kubernetes.io/control-plane"]
 		u := used[n.Metadata.Name]
+		ok, since := ready(n.Status.Conditions)
 		h.Nodes = append(h.Nodes, Node{
-			Name: n.Metadata.Name, ControlPlane: cp, Ready: ready(n.Status.Conditions),
+			Name: n.Metadata.Name, ControlPlane: cp, Ready: ok, Since: since,
 			CPU: percent(u.CPU, n.Status.Allocatable.CPU), Mem: percent(u.Memory, n.Status.Allocatable.Memory),
 		})
 	}
@@ -195,10 +235,23 @@ func (c *Client) Health(ctx context.Context) (Health, error) {
 		if p.Status.Phase == "Succeeded" {
 			continue
 		}
+		ok, _ := ready(p.Status.Conditions)
 		h.Pods++
-		if ready(p.Status.Conditions) {
+		if ok {
 			h.PodsReady++
 		}
+		pod := Pod{
+			Name: p.Metadata.Name, Namespace: p.Metadata.Namespace, Node: p.Spec.Node, Workload: p.Metadata.Name,
+			Ready: ok, Leaving: p.Metadata.Deleted != nil, Stuck: cmp.Or(stuck(p.Status.Init), stuck(p.Status.Containers)),
+		}
+		if len(p.Metadata.Owners) > 0 {
+			o := p.Metadata.Owners[0]
+			pod.Kind, pod.Workload = o.Kind, o.Name
+			if i := strings.LastIndex(o.Name, "-"); o.Kind == "ReplicaSet" && i > 0 {
+				pod.Workload = o.Name[:i]
+			}
+		}
+		h.All = append(h.All, pod)
 	}
 	return h, nil
 }

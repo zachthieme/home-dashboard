@@ -1,5 +1,17 @@
 # Changelog
 
+### Collected changes — December 31, 2026
+
+**New features:**
+- [user] The cluster is drawn as the Pi tray in the rack, coloured by temperature. Clicking a Pi shows its CPU, memory, disk, uptime and what runs on it.
+- [user] A list of apps shows whether each is up and how much memory it uses, and a bar shows what the cluster's memory goes to.
+- [user] A strip shows what needs attention, and only then: a Pi that's down and what ran on it, an app that's down, a pod that can't start, a failed job, a hot Pi or a nearly full disk.
+- [ops] Slots come from NetBox (`NETBOX_URL`, `NETBOX_TOKEN`), so moving a Pi there moves it on the page. `APPS` sets which apps are listed.
+
+**Improvements:**
+- [user] The pod count is gone from the cluster's heading; the apps and the attention strip say more.
+- [internal] The code that saved history to a ConfigMap is gone from the Kubernetes client.
+
 ### Collected changes — December 30, 2026
 
 **Breaking changes:**

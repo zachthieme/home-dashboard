@@ -13,8 +13,10 @@ import (
 	"time"
 
 	"github.com/zachthieme/home-dashboard/internal/alerts"
+	"github.com/zachthieme/home-dashboard/internal/fleet"
 	"github.com/zachthieme/home-dashboard/internal/github"
 	"github.com/zachthieme/home-dashboard/internal/kube"
+	"github.com/zachthieme/home-dashboard/internal/netbox"
 	"github.com/zachthieme/home-dashboard/internal/store"
 	"github.com/zachthieme/home-dashboard/internal/unifi"
 )
@@ -40,8 +42,11 @@ func TestRoutes(t *testing.T) {
 	s := New(store.New(), &fakeHistory{}, []LinkGroup{}, true, true, []string{"me/lab"}, "me")
 	s.SetGateway(time.Now(), unifi.Health{Load: store.Load{Rx: 5}}, nil)
 	s.SetGateway(time.Now(), unifi.Health{}, errors.New("gone"))
-	s.SetCluster(time.Now(), kube.Health{Pods: 5}, nil)
-	s.SetCluster(time.Now(), kube.Health{}, errors.New("gone"))
+	s.WatchTray()
+	s.SetTray(time.Now(), []netbox.Slot{{Number: 7, Device: "a"}}, nil)
+	s.SetCluster(time.Now(), kube.Health{Pods: 5}, fleet.View{MetricsOK: true}, nil)
+	s.SetTray(time.Now(), nil, netbox.ErrRefused)
+	s.SetCluster(time.Now(), kube.Health{}, fleet.View{}, errors.New("gone"))
 	s.SetIssues(time.Now(), "me/lab", github.Issues{Open: []github.Issue{{Number: 7}}}, nil)
 	s.SetIssues(time.Now(), "me/lab", github.Issues{}, fmt.Errorf("list: %w", github.ErrRefused))
 	s.WatchAlerts("http://grafana/alerting")
@@ -64,7 +69,7 @@ func TestRoutes(t *testing.T) {
 				Repos   []Repo
 				Alerts  Alerts
 			}
-			if err := json.Unmarshal(w.Body.Bytes(), &d); err != nil || d.Gateway.OK || d.Gateway.Rx != 5 || d.Cluster.OK || d.Cluster.Pods != 5 {
+			if err := json.Unmarshal(w.Body.Bytes(), &d); err != nil || d.Gateway.OK || d.Gateway.Rx != 5 || d.Cluster.OK || d.Cluster.Pods != 5 || !d.Cluster.MetricsOK || !d.Cluster.Tray.Refused || len(d.Cluster.Tray.Slots) != 1 {
 				t.Errorf("a failed poll must keep old numbers but mark them: %+v, %v", d, err)
 			}
 			if len(d.Repos) != 1 || d.Repos[0].OK || !d.Repos[0].Refused || len(d.Repos[0].Open) != 1 {
