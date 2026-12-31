@@ -1,0 +1,49 @@
+package web
+
+import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/zachthieme/home-dashboard/internal/store"
+)
+
+func TestRunbooks(t *testing.T) {
+	dir := t.TempDir()
+	for name, text := range map[string]string{
+		"b.md": "# Alpha\n\nDo this.\n", "a.md": "No title here.\n", "c.md": "# upgrade\n", "notes.txt": "not a runbook",
+	} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s := New(store.New(), nil, nil, false, false, nil, "")
+	get := func() *httptest.ResponseRecorder {
+		w := httptest.NewRecorder()
+		s.Handler().ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/api/runbooks", nil))
+		return w
+	}
+	if w := get(); w.Code != http.StatusNotFound {
+		t.Errorf("without a folder: %d, want 404", w.Code)
+	}
+	s.EnableRunbooks(dir, "https://git.example/runbooks/")
+	var got struct {
+		Source string
+		Books  []Runbook
+	}
+	if err := json.Unmarshal(get().Body.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	want := []Runbook{{"a", "a", "No title here."}, {"b", "Alpha", "Do this."}, {"c", "upgrade", ""}}
+	if got.Source != "https://git.example/runbooks/" || len(got.Books) != len(want) {
+		t.Fatalf("got %+v", got)
+	}
+	for i := range want {
+		if got.Books[i] != want[i] {
+			t.Errorf("book %d = %+v, want %+v", i, got.Books[i], want[i])
+		}
+	}
+}

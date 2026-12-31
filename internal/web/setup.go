@@ -123,7 +123,9 @@ func (s *Server) setupStatus(w http.ResponseWriter, r *http.Request) {
 		} `json:"scanner"`
 		Boards   []setupBoard `json:"boards"`
 		BoardsOK bool         `json:"boardsOk"`
+		Runbooks bool         `json:"runbooks"`
 	}
+	out.Runbooks = s.runbooks != ""
 	out.Boards = []setupBoard{}
 	var wg sync.WaitGroup
 	if u.installer != "" {

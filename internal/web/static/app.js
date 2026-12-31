@@ -501,6 +501,7 @@ function pullIn(list) {
 }
 function renderLinks() {
   $('gear').hidden = !data.setup;
+  $('book-icon').hidden = !data.runbooks;
   const shown = JSON.stringify(data.links);
   if ($('links').dataset.shown === shown) return;
   $('links').dataset.shown = shown;

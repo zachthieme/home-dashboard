@@ -117,6 +117,9 @@ func run() error {
 			srv.EnableSetup(installer, scanner, nil)
 		}
 	}
+	if dir := env("RUNBOOKS_DIR", ""); dir != "" {
+		srv.EnableRunbooks(dir, env("RUNBOOKS_URL", ""))
+	}
 	prober := &probe.Prober{
 		Targets: strings.Fields(env("PROBE_TARGETS", "1.1.1.1:443 8.8.8.8:443 9.9.9.9:443")),
 		Gateway: env("GATEWAY_ADDR", "10.0.0.1:443"),

@@ -166,6 +166,8 @@ type Server struct {
 	links   []LinkGroup
 	setup   *setup // nil: no Setup tab
 
+	runbooks, runbookSource string // folder and its web address; no folder, no Runbooks page
+
 	mu       sync.Mutex
 	gw       Gateway
 	devices  []unifi.Device
@@ -436,7 +438,8 @@ func (s *Server) data(w http.ResponseWriter, r *http.Request) {
 		Activity Activity      `json:"activity"`
 		Alerts   Alerts        `json:"alerts"`
 		Setup    bool          `json:"setup"` // there's a Setup tab
-	}{now, int(rg.step.Seconds()), s.store.Status(), gw, cluster, hist, histOK, s.links, repos, act, al, s.setup != nil})
+		Runbooks bool          `json:"runbooks"`
+	}{now, int(rg.step.Seconds()), s.store.Status(), gw, cluster, hist, histOK, s.links, repos, act, al, s.setup != nil, s.runbooks != ""})
 	if err != nil {
 		slog.Debug("send data", "err", err)
 	}
@@ -454,6 +457,9 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/stream", s.stream)
 	mux.HandleFunc("GET /metrics", s.metrics)
 	s.setupRoutes(mux)
+	if s.runbooks != "" {
+		mux.HandleFunc("GET /api/runbooks", s.runbookList)
+	}
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte("ok\n")) })
 	mux.Handle("GET /", http.FileServerFS(files))
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

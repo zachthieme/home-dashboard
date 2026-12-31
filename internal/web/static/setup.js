@@ -37,7 +37,8 @@ function renderJob() {
   $('job-title').textContent = `${what} ${j.name}: ${{ waiting: 'waiting for the Pi', running: 'in progress', done: 'finished', failed: 'failed', stopped: 'stopped', expired: 'gave up' }[j.state]}`;
   $('job-hint').textContent = j.state === 'waiting' ? 'Turn the Pi on now. If it still has a system on its drive, it has to be told to start from the network.'
     : j.state === 'running' && j.mode === 'install' ? 'Leave the Pi’s power on.'
-    : j.state === 'done' && j.mode === 'install' ? 'Next, label it in Omni, and give it its new name in NetBox.' : '';
+    : j.state === 'done' && j.mode === 'install' ? 'Next, label it in Omni. NetBox gets its new name and role by itself, a few minutes after it joins the cluster. ' : '';
+  if (data.runbooks && j.state === 'done' && j.mode === 'install') $('job-hint').append(el('a', { href: 'runbooks.html#add-a-worker', textContent: 'How to label it' }));
   $('job-log').className = `log ${['failed', 'expired'].includes(j.state) ? 'bad' : ''}`;
   $('job-log').replaceChildren(...j.log.map(l => el('li', {}, el('time', { textContent: time(l.at * 1000) }), el('span', { textContent: l.text }))));
 }
@@ -70,6 +71,7 @@ function renderForm() {
 
 function render() {
   const { configured, ok, status } = data.installer;
+  $('book-icon').hidden = $('how').hidden = !data.runbooks;
   renderScan();
   $('install').hidden = !configured;
   const troubles = [configured && !ok && 'The installer isn’t answering.', configured && !data.boardsOk && 'NetBox isn’t answering, so the list of Pis may be missing.'].filter(Boolean);

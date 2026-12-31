@@ -5,6 +5,8 @@
 **New features:**
 - [ops] A Setup tab installs Talos on a Pi over the network, or checks its drives first, and shows the progress. Starting needs a password.
 - [ops] The Setup tab can scan the network into NetBox right away.
+- [ops] After an install, the Setup tab says that NetBox is updated by itself once the Pi joins the cluster.
+- [user] A Runbooks page, behind the book icon, shows home-lab's runbooks, with a Copy button on each command. The Setup tab links to the ones for installing a Pi.
 - [user] The cluster is drawn as the Pi tray in the rack, coloured by temperature. Clicking a Pi shows its CPU, memory, disk, uptime and what runs on it.
 - [user] A list of apps shows whether each is up and how much memory it uses, and a bar shows what the cluster's memory goes to.
 - [user] A strip shows what needs attention, and only then: a Pi that's down and what ran on it, an app that's down, a pod that can't start, a failed job, a hot Pi or a nearly full disk.
@@ -21,6 +23,7 @@
 
 **Infrastructure:**
 - [ops] `NETINSTALL_URL` and `NETBOX_SYNC_URL` turn on the two halves of the Setup tab. The NetBox token has to be able to view interfaces too.
+- [ops] `RUNBOOKS_DIR` turns on the Runbooks page, and `RUNBOOKS_URL` says where the files can be edited.
 
 ### Collected changes — December 30, 2026
 
