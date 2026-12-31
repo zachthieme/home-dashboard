@@ -15,6 +15,12 @@
 - [user] The pod count is gone from the cluster's heading; the apps and the attention strip say more.
 - [internal] The code that saved history to a ConfigMap is gone from the Kubernetes client.
 
+**Security:**
+- [ops] The Setup tab won't install on a Pi that's in the cluster, or on any Pi while the cluster can't be read, and it refuses requests sent by other sites' pages.
+
+**Infrastructure:**
+- [ops] `NETINSTALL_URL` and `NETBOX_SYNC_URL` turn on the two halves of the Setup tab. The NetBox token has to be able to view interfaces too.
+
 ### Collected changes — December 30, 2026
 
 **Breaking changes:**
