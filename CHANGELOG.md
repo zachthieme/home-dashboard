@@ -8,6 +8,7 @@
 - [ops] After an install, the Setup tab says that NetBox is updated by itself once the Pi joins the cluster.
 - [user] A Runbooks page, behind the book icon, shows home-lab's runbooks, with a Copy button on each command. The Setup tab links to the ones for installing a Pi.
 - [user] The cluster is drawn as the Pi tray in the rack, coloured by temperature. Clicking a Pi shows its CPU, memory, disk, uptime and what runs on it.
+- [user] The tray's cards no longer draw each Pi's ports. Instead each card shows its boot drive (SD, USB or NVMe), CPU and memory bars, uptime and how many apps run on it, with rounded corners, a shadow and a lift on hover. On a phone the cards wrap instead of squeezing into one row.
 - [user] A list of apps shows whether each is up and how much memory it uses, and a bar shows what the cluster's memory goes to.
 - [user] A strip shows what needs attention, and only then: a Pi that's down and what ran on it, an app that's down, a pod that can't start, a failed job, a hot Pi or a nearly full disk.
 - [ops] Slots come from NetBox (`NETBOX_URL`, `NETBOX_TOKEN`), so moving a Pi there moves it on the page. `APPS` sets which apps are listed.

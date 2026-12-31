@@ -269,11 +269,14 @@ function heat(t) {
 }
 const bytes = v => v == null ? '–' : v >= 2 ** 30 ? `${(v / 2 ** 30).toFixed(1)} GB` : `${Math.round(v / 2 ** 20)} MB`;
 const degrees = v => v == null ? '–' : `${Math.round(v)}°`;
-const board = () => { // a Pi seen from the front: network port, then USB ports
-  const s = svg('svg', { viewBox: '0 0 80 34', 'aria-hidden': 'true' });
-  s.append(svg('path', { d: 'M1 5h22v28H1zM29 1h20v32H29zM55 1h20v32H55zM6 33v-9h12v9M29 17h20M55 17h20' }));
-  return s;
-};
+const drives = { 'SD card': 'SD', 'USB drive': 'USB', 'NVMe drive': 'NVMe' };
+// A short labelled bar for a card: CPU 33% ▬▬▬
+function mini(name, v) {
+  const fill = el('i', {});
+  fill.style.width = `${Math.max(0, Math.min(100, v ?? 0))}%`;
+  return el('span', { className: 'mini' }, el('em', { textContent: name }), el('b', { textContent: whole(v) }), el('span', {}, fill));
+}
+const upFor = boot => boot ? span(Date.now() / 1000 - boot).replace(/ \d+[ms]$/, '').replace(/ \d+s$/, '') : '';
 
 // Every machine in rack order, with what's known about it. Without NetBox's
 // layout it's the cluster's nodes, control plane first.
@@ -355,14 +358,17 @@ function renderCluster() {
       const warm = !m.dead && m.read.temp != null, state = m.dead ? 'Down' : degrees(m.read.temp);
       const b = el('button', { type: 'button', className: `slot ${m.dead ? 'dead' : warm ? 'warm' : ''}`, ariaPressed: String(m === now), onclick: () => { chosen = m.id; renderCluster(); },
         ariaLabel: [m.slot && `Slot ${m.slot}`, m.name || 'empty', m.dead ? 'not answering' : warm ? `${Math.round(m.read.temp)} degrees` : ''].filter(Boolean).join(', ') },
-      el('small', { textContent: m.slot || '' }), el('b', { textContent: m.short || 'Empty' }), el('strong', { textContent: m.name ? state : '' }), ...(m.name ? [board()] : []));
+      el('span', { className: 'top' }, el('small', { textContent: m.slot || '' }), el('small', { className: 'tag', textContent: m.dead ? '' : drives[m.read.drive] || '' })),
+      el('b', { textContent: m.short || 'Empty' }), el('strong', { textContent: m.name ? state : '' }),
+      ...(m.name && !m.dead && (m.read.cpu != null || m.read.mem != null) ? [mini('CPU', m.read.cpu), mini('Mem', m.read.mem)] : []),
+      ...(m.name ? [el('span', { className: 'foot' }, ...(m.dead ? ['not answering'] : [upFor(m.read.boot) && `up ${upFor(m.read.boot)}`, m.node && (c.runs?.[m.name] || []).length && plural(c.runs[m.name].length, 'app')].filter(Boolean).map(t => el('small', { textContent: t }))))] : []));
       b.dataset.machine = m.id;
       if (warm) b.style.background = heat(m.read.temp);
       return b;
     }));
     row.style.gridTemplateColumns = `repeat(${g.length}, minmax(0, 1fr))`;
     const box = el('section', {}, el('h3', { textContent: g.length === 1 && g[0].group === 'Not in the cluster' ? 'Outside' : g[0].group }), row);
-    box.style.flex = `${g.length} 1 ${g.length * 64 - 6}px`; // so all slots are equally wide
+    box.style.flex = `${g.length} 1 ${g.length * 82 - 8}px`; // so all slots are equally wide
     return box;
   }));
   if (focus) [...$('tray').querySelectorAll('button')].find(b => b.dataset.machine === focus)?.focus({ preventScroll: true });

@@ -93,8 +93,23 @@ h3 { font-size: 19px; font-weight: 700; line-height: 1.25; }
 #tray { display: flex; flex-wrap: wrap; gap: 18px 20px; margin-top: 16px; padding: 16px clamp(10px, 1.6vw, 20px) 20px; background: var(--band); }
 #tray section { min-width: 0; }
 #tray h3 { margin-bottom: 8px; font-size: 15px; font-weight: 500; color: #cfe3e1; }
-#tray section > div { display: grid; gap: 6px; }
-.slot { min-width: 0; display: flex; flex-direction: column; gap: 2px; padding: 8px clamp(5px, .7vw, 8px) 10px; border: 2px solid #46707a; color: #cfe3e1; text-align: left; outline: 3px solid transparent; outline-offset: 2px; }
+#tray section > div { display: grid; gap: 8px; }
+.slot { min-width: 0; display: flex; flex-direction: column; gap: 3px; padding: 8px 10px 9px; border: 2px solid #46707a; border-radius: 10px; color: #cfe3e1; text-align: left; outline: 3px solid transparent; outline-offset: 2px; box-shadow: inset 0 1px 0 rgba(255, 255, 255, .35), 0 2px 6px rgba(0, 0, 0, .25); transition: transform .12s, box-shadow .12s; }
+.slot:hover { transform: translateY(-2px); box-shadow: inset 0 1px 0 rgba(255, 255, 255, .35), 0 6px 14px rgba(0, 0, 0, .3); }
+.slot .top { display: flex; justify-content: space-between; align-items: center; gap: 4px; }
+.slot .tag { padding: 0 6px; border-radius: 99px; background: rgba(13, 43, 49, .12); font-size: 11px; font-weight: 600; letter-spacing: .04em; min-height: 0; }
+.slot .tag:empty { display: none; }
+.slot .foot { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0 6px; margin-top: 3px; font-size: 11px; opacity: .8; }
+.slot .foot small { font-size: 11px; min-height: 0; white-space: nowrap; }
+.mini { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 1px 4px; font-size: 11px; line-height: 1.25; }
+.mini em { font-style: normal; opacity: .75; }
+.slot .mini b { min-width: 24px; font-size: 11px; font-weight: 600; text-align: right; overflow: visible; }
+.mini > span { grid-column: 1 / -1; height: 5px; border-radius: 3px; background: rgba(13, 43, 49, .15); overflow: hidden; }
+.mini i { display: block; height: 100%; border-radius: 3px; background: rgba(13, 43, 49, .65); }
+.slot:not(.warm) .tag, .slot:not(.warm) .mini > span { background: rgba(207, 227, 225, .18); }
+.slot:not(.warm) .mini i { background: #cfe3e1; }
+/* On a phone a group's cards wrap instead of squeezing into one row. */
+@media (max-width: 640px) { #tray section { flex: 1 1 100% !important; } #tray section > div { grid-template-columns: repeat(auto-fill, minmax(92px, 1fr)) !important; } }
 .slot[aria-pressed=true] { outline-color: #f4faf8; }
 .slot:focus-visible { outline: 3px dotted #ffd0a1; }
 .slot.warm { border-color: transparent; color: var(--ink); }
@@ -102,7 +117,6 @@ h3 { font-size: 19px; font-weight: 700; line-height: 1.25; }
 .slot small { font-size: 13px; min-height: 18px; }
 .slot b { font-size: 16px; font-weight: 700; overflow: hidden; text-overflow: ellipsis; }
 .slot strong { font-size: clamp(16px, calc(10px + 1.5vw), 28px); font-weight: 800; line-height: 1.15; letter-spacing: -.02em; }
-.slot svg { max-width: 92px; margin-top: 14px; fill: none; stroke: currentColor; stroke-width: 2; }
 #tray-key { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; margin-top: 8px; font-size: 14px; color: var(--ink-2); }
 #tray-key i { width: 150px; height: 12px; background: linear-gradient(90deg, #8fd0c5, #ffd0a1 66%, #ff9a83); }
 #machine { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr)); gap: 18px 36px; align-items: start; margin-top: 20px; padding-bottom: 26px; border-bottom: 1px solid var(--rule); font-size: 15px; }
