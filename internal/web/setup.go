@@ -152,7 +152,7 @@ func (s *Server) setupStatus(w http.ResponseWriter, r *http.Request) {
 		NetBox    string       `json:"netbox,omitempty"`
 		Runbooks  bool         `json:"runbooks"`
 	}
-	out.Runbooks = s.runbooks != ""
+	out.Runbooks = s.runbooksOn
 	out.Boards = []setupBoard{}
 	out.NetBox = s.linkTo("NetBox")
 	quick, cancel := context.WithTimeout(r.Context(), statusWait)
