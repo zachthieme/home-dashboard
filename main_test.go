@@ -192,6 +192,33 @@ func TestPollLoopReadsEarlyWhenWoken(t *testing.T) {
 			}
 		})
 	})
+	t.Run("during the pause", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			p := testPollLoop(&pollLogs{})
+			p.wake = newPollWaker()
+			var reads []time.Duration
+			start := time.Now()
+			go p.run(ctx, func() error {
+				reads = append(reads, time.Since(start))
+				time.Sleep(time.Second) // each read takes a second
+				return nil
+			})
+			time.Sleep(10 * time.Second)
+			p.wake.poke()
+			time.Sleep(1500 * time.Millisecond) // half a second before the read
+			p.wake.poke()
+			time.Sleep(20 * time.Second)
+			cancel()
+			synctest.Wait()
+			// The second notification gets its own 2-second pause, counted
+			// from the end of the read that follows the first.
+			want := []time.Duration{0, 12 * time.Second, 15 * time.Second}
+			if !slices.Equal(reads, want) {
+				t.Errorf("read at %v, want %v", reads, want)
+			}
+		})
+	})
 	t.Run("a burst during a read", func(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
 			ctx, cancel := context.WithCancel(t.Context())
@@ -221,11 +248,15 @@ func TestPollLoopReadsEarlyWhenWoken(t *testing.T) {
 			time.Sleep(time.Minute)
 			cancel()
 			synctest.Wait()
-			// One read for each burst, once it has settled; the regular one
-			// still comes a minute after the first.
+			// A read for each burst, once it has settled; the regular one
+			// still comes a minute after the first. The burst during the read
+			// is one wake-up. The one during the wait can be two, if the loop
+			// takes the first poke before the rest arrive: then the rest get
+			// a read after their own pause.
 			want := []time.Duration{0, 2 * time.Second, 32 * time.Second, time.Minute}
-			if !slices.Equal(reads, want) {
-				t.Errorf("read at %v, want %v", reads, want)
+			wantExtra := []time.Duration{0, 2 * time.Second, 32 * time.Second, 34 * time.Second, time.Minute}
+			if !slices.Equal(reads, want) && !slices.Equal(reads, wantExtra) {
+				t.Errorf("read at %v, want %v or %v", reads, want, wantExtra)
 			}
 		})
 	})
