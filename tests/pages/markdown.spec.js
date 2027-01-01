@@ -1,0 +1,207 @@
+// markdown(text, link), as the Runbooks page draws it. Every runbook here is made up.
+const { test, expect } = require('./helper');
+
+const RUNBOOKS = { source: '', intro: null, books: [], changes: [], repos: [] };
+
+// draw(page, dash, text, refused) puts what markdown(text, link) makes into #drawn, in the
+// real Runbooks page, and gives #drawn. Its link gives go/<href>, or '' for an
+// href in refused.
+async function draw(page, dash, text, refused = []) {
+  await dash.open('runbooks.html', { 'api/runbooks': RUNBOOKS });
+  await page.evaluate(([text, refused]) => {
+    const box = document.createElement('div');
+    box.id = 'drawn';
+    box.append(...markdown(text, href => refused.includes(href) ? '' : `go/${href}`));
+    document.querySelector('main').append(box);
+  }, [text, refused]);
+  return page.locator('#drawn');
+}
+const html = box => box.evaluate(e => e.innerHTML);
+
+test.describe('links', () => {
+  test('a named link goes where link says', async ({ page, dash }) => {
+    const box = await draw(page, dash, 'Read [the other runbook](other.md#before-you-start) first.');
+    expect(await html(box)).toBe('<p>Read <a href="go/other.md#before-you-start">the other runbook</a> first.</p>');
+  });
+
+  test('an address in angle brackets becomes a link', async ({ page, dash }) => {
+    const box = await draw(page, dash, 'See <https://status.example.com/page?a=1>.');
+    expect(await html(box)).toBe('<p>See <a href="go/https://status.example.com/page?a=1">https://status.example.com/page?a=1</a>.</p>');
+  });
+
+  test('a bare address becomes a link, without the full stop after it', async ({ page, dash }) => {
+    const box = await draw(page, dash, 'It lives at https://example.com/runbooks/disks. Open it.');
+    expect(await html(box)).toBe('<p>It lives at <a href="go/https://example.com/runbooks/disks">https://example.com/runbooks/disks</a>. Open it.</p>');
+  });
+
+  test("a link that link refuses shows as text", async ({ page, dash }) => {
+    const box = await draw(page, dash, 'Not [this one](ftp://files.example.com/x), <https://no.example.com/> or https://nope.example.com/x.',
+      ['ftp://files.example.com/x', 'https://no.example.com/', 'https://nope.example.com/x']);
+    expect(await html(box)).toBe('<p>Not <span>this one</span>, <span>https://no.example.com/</span> or <span>https://nope.example.com/x</span>.</p>');
+  });
+});
+
+test.describe('inline', () => {
+  test('bold, emphasis and code', async ({ page, dash }) => {
+    const box = await draw(page, dash, 'Stop **every app** on it, *then* run `talosctl reboot --wait`.');
+    expect(await html(box)).toBe('<p>Stop <strong>every app</strong> on it, <em>then</em> run <code>talosctl reboot --wait</code>.</p>');
+  });
+
+  test("code inside a link's name", async ({ page, dash }) => {
+    const box = await draw(page, dash, 'Read [the `disks` runbook](disks.md).');
+    expect(await html(box)).toBe('<p>Read <a href="go/disks.md">the <code>disks</code> runbook</a>.</p>');
+  });
+
+  test('code keeps the Markdown characters inside it', async ({ page, dash }) => {
+    const box = await draw(page, dash, 'Type `**not bold** [or](a-link)`.');
+    expect(await html(box)).toBe('<p>Type <code>**not bold** [or](a-link)</code>.</p>');
+  });
+});
+
+test.describe('headings', () => {
+  test('each is one level lower than in the file, down to h6, with its anchor in data-at', async ({ page, dash }) => {
+    const box = await draw(page, dash, ['# One', '## Before you start', '### If it’s **still** down', '#### Four', '##### Five', '###### Six, and more!'].join('\n'));
+    expect(await html(box)).toBe([
+      '<h2 data-at="one">One</h2>',
+      '<h3 data-at="before-you-start">Before you start</h3>',
+      '<h4 data-at="if-its-still-down">If it’s <strong>still</strong> down</h4>',
+      '<h5 data-at="four">Four</h5>',
+      '<h6 data-at="five">Five</h6>',
+      '<h6 data-at="six-and-more">Six, and more!</h6>',
+    ].join(''));
+  });
+});
+
+test.describe('lists', () => {
+  test('bulleted', async ({ page, dash }) => {
+    const box = await draw(page, dash, ['- The **drive**', '* The cable', '- The board'].join('\n'));
+    expect(await html(box)).toBe('<ul><li>The <strong>drive</strong></li><li>The cable</li><li>The board</li></ul>');
+  });
+
+  test('numbered, keeping the first number', async ({ page, dash }) => {
+    const box = await draw(page, dash, ['3. Drain the node.', '4) Take the drive out.', '5. Put the new one in.'].join('\n'));
+    expect(await html(box)).toBe('<ol start="3"><li>Drain the node.</li><li>Take the drive out.</li><li>Put the new one in.</li></ol>');
+  });
+
+  test('nested', async ({ page, dash }) => {
+    const box = await draw(page, dash, [
+      '1. Check the board:', '   - its light', '   - its cable', '     1. at the switch', '2. Start it.',
+    ].join('\n'));
+    expect(await html(box)).toBe('<ol start="1"><li>Check the board:<ul><li>its light</li><li>its cable<ol start="1"><li>at the switch</li></ol></li></ul></li><li>Start it.</li></ol>');
+  });
+
+  test('a wrapped line stays in its item', async ({ page, dash }) => {
+    const box = await draw(page, dash, ['- Wait until the node says it is', 'ready, which can take a while.', '- Then go on.'].join('\n'));
+    expect(await html(box)).toBe('<ul><li>Wait until the node says it is ready, which can take a while.</li><li>Then go on.</li></ul>');
+  });
+
+  test('a code block inside a step', async ({ page, dash }) => {
+    const box = await draw(page, dash, ['1. Restart it:', '', '   ```bash', '   kubectl rollout restart deployment/example', '   ```', '', '2. Check it.'].join('\n'));
+    expect(await html(box)).toBe('<ol start="1"><li>Restart it:<div class="code"><pre tabindex="0"><code>kubectl rollout restart deployment/example</code></pre></div></li><li>Check it.</li></ol>');
+  });
+});
+
+test.describe('tables', () => {
+  test('a header and rows', async ({ page, dash }) => {
+    const box = await draw(page, dash, ['| What you see | What to do |', '|---|:---:|', '| It’s red | Restart it |', '| It’s grey | Wait |'].join('\n'));
+    expect(await html(box)).toBe('<div class="wide"><table><thead><tr><th>What you see</th><th>What to do</th></tr></thead>'
+      + '<tbody><tr><td>It’s red</td><td>Restart it</td></tr><tr><td>It’s grey</td><td>Wait</td></tr></tbody></table></div>');
+  });
+
+  test('inline formatting in cells', async ({ page, dash }) => {
+    const box = await draw(page, dash, ['| Setting | Why |', '|---|---|', '| `DATA_DIR` | **Needed**, see [setup](setup.md) |'].join('\n'));
+    expect(await html(box.locator('tbody'))).toBe('<tr><td><code>DATA_DIR</code></td><td><strong>Needed</strong>, see <a href="go/setup.md">setup</a></td></tr>');
+  });
+
+  test('an escaped | shows as a plain |', async ({ page, dash }) => {
+    const box = await draw(page, dash, ['| Command | Does |', '|---|---|', '| `a \\| b` | pipes a into b \\| c |'].join('\n'));
+    expect(await html(box.locator('tbody'))).toBe('<tr><td><code>a | b</code></td><td>pipes a into b | c</td></tr>');
+  });
+});
+
+test.describe('code blocks', () => {
+  const lines = ['for node in one two; do', '', '    talosctl -n "$node" reboot  # **not bold**, [not](a-link)', '', '', '| not | a table |', '# not a heading', '- not a list', 'done'];
+
+  test('keep their text exactly', async ({ page, dash }) => {
+    const box = await draw(page, dash, ['```sh', ...lines, '```'].join('\n'));
+    await expect(box.locator('> *')).toHaveCount(1);
+    expect(await box.locator('.code > pre > code').evaluate(e => e.textContent)).toBe(lines.join('\n'));
+    await expect(box.locator('.code *:not(pre, code)')).toHaveCount(0);
+  });
+
+  test('can be focused with the keyboard', async ({ page, dash }) => {
+    const box = await draw(page, dash, ['Before [it](before.md).', '', '```', 'a line far too long to fit', '```'].join('\n'));
+    await box.getByRole('link', { name: 'it' }).focus();
+    await page.keyboard.press('Tab');
+    await expect(box.locator('pre')).toBeFocused();
+  });
+
+  test("inside a step, lose the step's own indentation", async ({ page, dash }) => {
+    const box = await draw(page, dash, ['1. Run:', '', '   ```', '   if true; then', '     echo "still indented"', '', '   fi', '   ```'].join('\n'));
+    expect(await box.locator('li code').evaluate(e => e.textContent)).toBe('if true; then\n  echo "still indented"\n\nfi');
+  });
+});
+
+test.describe('safety', () => {
+  const tags = ['<img src="x.png" onerror="window.ran = true">', '<script>window.ran = true</script>'];
+
+  test('HTML in the text shows as text and never becomes an element', async ({ page, dash }) => {
+    const text = [
+      `A paragraph ${tags[0]} and ${tags[1]}.`, '',
+      `## A heading ${tags[0]}`, '',
+      `- An item ${tags[1]}`, '',
+      '| A | B |', '|---|---|', `| ${tags[0]} | **${tags[1]}** |`, '',
+      '```', tags[0], '```',
+    ].join('\n');
+    const box = await draw(page, dash, text);
+    await expect(box.locator('img, script')).toHaveCount(0);
+    await expect(box.locator('p').first()).toHaveText(`A paragraph ${tags[0]} and ${tags[1]}.`);
+    await expect(box.locator('h3')).toHaveText(`A heading ${tags[0]}`);
+    await expect(box.locator('li')).toHaveText(`An item ${tags[1]}`);
+    await expect(box.locator('td')).toHaveText(tags);
+    await expect(box.locator('td strong')).toHaveText(tags[1]);
+    await expect(box.locator('.code code')).toHaveText(tags[0]);
+    expect(await page.evaluate(() => window.ran)).toBeUndefined();
+  });
+});
+
+test('one whole runbook', async ({ page, dash }) => {
+  const book = [
+    'Replace a drive on a worker **before** it fails. The board list is at <https://boards.example.com/>.', '',
+    '## Before you start', '',
+    '- Read [the `drain` notes](drain.md#why).',
+    '- Check https://status.example.com/. It should be green.', '',
+    '## Steps', '',
+    '1. Drain the node:', '',
+    '   ```bash',
+    '   kubectl drain example-worker-one \\',
+    '     --ignore-daemonsets',
+    '   ```', '',
+    '2. Take the drive out. It is held by two screws, and',
+    'a clip at the back.',
+    '   - Keep the *screws*.',
+    '   - Don’t touch the board.',
+    '3. Put the new one in.', '',
+    '### If it won’t start', '',
+    '| What you see | What to do |', '|---|---|',
+    '| `no disk` | Check the cable, then see [disks](disks.md) |',
+    '| a \\| in the log | Nothing |', '',
+    'Ask on <https://chat.example.com/>, not https://old.example.com/.',
+  ].join('\n');
+  const box = await draw(page, dash, book, ['https://old.example.com/']);
+  expect(await html(box)).toBe([
+    '<p>Replace a drive on a worker <strong>before</strong> it fails. The board list is at <a href="go/https://boards.example.com/">https://boards.example.com/</a>.</p>',
+    '<h3 data-at="before-you-start">Before you start</h3>',
+    '<ul><li>Read <a href="go/drain.md#why">the <code>drain</code> notes</a>.</li>',
+    '<li>Check <a href="go/https://status.example.com/">https://status.example.com/</a>. It should be green.</li></ul>',
+    '<h3 data-at="steps">Steps</h3>',
+    '<ol start="1"><li>Drain the node:<div class="code"><pre tabindex="0"><code>kubectl drain example-worker-one \\\n  --ignore-daemonsets</code></pre></div></li>',
+    '<li>Take the drive out. It is held by two screws, and a clip at the back.<ul><li>Keep the <em>screws</em>.</li><li>Don’t touch the board.</li></ul></li>',
+    '<li>Put the new one in.</li></ol>',
+    '<h4 data-at="if-it-wont-start">If it won’t start</h4>',
+    '<div class="wide"><table><thead><tr><th>What you see</th><th>What to do</th></tr></thead><tbody>',
+    '<tr><td><code>no disk</code></td><td>Check the cable, then see <a href="go/disks.md">disks</a></td></tr>',
+    '<tr><td>a | in the log</td><td>Nothing</td></tr></tbody></table></div>',
+    '<p>Ask on <a href="go/https://chat.example.com/">https://chat.example.com/</a>, not <span>https://old.example.com/</span>.</p>',
+  ].join(''));
+});
