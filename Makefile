@@ -1,4 +1,4 @@
-.PHONY: build run test lint vuln image release
+.PHONY: build run test lint vuln image publish release
 
 build:
 	go build -o home-dashboard .
@@ -23,6 +23,28 @@ vuln:
 
 image:
 	docker build -t home-dashboard:dev .
+
+# Build and publish the image from this machine, for when GitHub Actions can't. Same
+# image name, tags and platforms as GitHub's build, from the commit on GitHub's main,
+# never from uncommitted files. Needs Docker, and gh logged in with write:packages.
+REGISTRY = ghcr.io
+IMAGE = $(REGISTRY)/zachthieme/home-dashboard
+BUILDER = publish
+
+publish:
+	@set -eu; \
+	git fetch -q origin main; \
+	sha=$$(git rev-parse HEAD); \
+	test "$$sha" = "$$(git rev-parse origin/main)" || { echo "this commit isn't the newest on GitHub's main: pull, or run make release, first"; exit 1; }; \
+	if docker buildx imagetools inspect "$(IMAGE):$$sha" >/dev/null 2>&1; then echo "already published: $(IMAGE):$$sha"; exit 0; fi; \
+	if [ "$(REGISTRY)" = ghcr.io ] && ! grep -qs '"ghcr.io"' "$${DOCKER_CONFIG:-$$HOME/.docker}/config.json"; then \
+		trap 'docker logout ghcr.io >/dev/null' EXIT; \
+		gh auth token | docker login ghcr.io -u zachthieme --password-stdin >/dev/null; \
+	fi; \
+	docker buildx inspect $(BUILDER) >/dev/null 2>&1 || docker buildx create --name $(BUILDER) --driver docker-container >/dev/null; \
+	git archive "$$sha" | docker buildx build --builder $(BUILDER) --platform linux/arm64,linux/amd64 \
+		-t "$(IMAGE):$$sha" -t "$(IMAGE):latest" --push -; \
+	echo "published $(IMAGE):$$sha"
 
 # Test what is committed, then push it. GitHub builds and publishes the image.
 release:

@@ -12,6 +12,9 @@
 - [ops] The dashboard needs Go 1.26.12 or newer to build, which fixes 20 vulnerabilities in Go's standard library that it could reach with Go 1.26.5. An older Go on the Mac downloads it by itself, and the image build fails rather than use an older builder (#1).
 - [ops] `make release` also runs `govulncheck` (the new `make vuln`), and doesn't push if it finds a vulnerability the code can reach or can't run. `govulncheck` is pinned to v1.11.0 and needs no install (#1).
 
+**Infrastructure:**
+- [ops] `make publish` builds and publishes the image from the Mac or Linux, so a release doesn't depend on GitHub Actions. It makes the same tags and platforms as GitHub's build, only from the newest commit on GitHub's `main`.
+
 **Documentation:**
 - [user] The README is a short front page: what the dashboard is, how to run it, and where everything else is. The settings, how it works, and how to contribute and release each have their own page in `docs/` (#6).
 - [ops] The settings page says `GITHUB_TOKEN` also needs read-only Contents on `RUNBOOKS_REPO` when that is set, and lists `GITHUB_API_URL`, which was missing (#6).

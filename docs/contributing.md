@@ -11,6 +11,7 @@ make test
 make lint
 make vuln    # known vulnerabilities the code can reach
 make image   # the Docker image, as home-dashboard:dev
+make publish # build and publish the image without GitHub Actions: see Release
 ```
 
 `make vuln` runs a pinned `govulncheck` with `go run`, so there's nothing to install.
@@ -35,5 +36,7 @@ Add a line to [CHANGELOG.md](../CHANGELOG.md) with every change. Vetinari agents
 Commit, then run `make release`. It runs the tests, the linter and `govulncheck` on this machine, and pushes to `main` only if they pass. It doesn't push if `govulncheck` finds a vulnerability the code can reach, or can't run.
 
 GitHub then builds and publishes `ghcr.io/zachthieme/home-dashboard`, tagged with the commit's full SHA. GitHub doesn't run the tests, so don't push to `main` directly.
+
+If GitHub Actions is down or broken, run `make publish` after the push. It builds the same image, with the same tags, on this machine (Mac or Linux) and publishes it, from the newest commit on GitHub's `main`. It does nothing if that commit's image is already there. It needs Docker running, and `gh` allowed to publish packages: `gh auth refresh -s write:packages`, once per machine.
 
 Deploying it to theverse-lab, creating its secrets and upgrading it are documented in the home-lab repo, under `clusters/theverse-lab/apps/home-dashboard/`, which Omni applies.

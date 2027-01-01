@@ -28,7 +28,7 @@ If vetinari started you, write `changelog.d/<issue>.md` ([how](changelog.d/READM
 
 ## Never release
 
-Don't run `make release` or push to `main` unless the person asks for it in this session. Either one publishes a new image.
+Don't run `make release` or `make publish`, or push to `main`, unless the person asks for it in this session. Each one publishes a new image.
 
 ## Writing or checking an issue
 
