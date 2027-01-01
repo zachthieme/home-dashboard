@@ -181,3 +181,29 @@ func TestEveryPageHasTheSameHeader(t *testing.T) {
 		}
 	}
 }
+
+// The page tells charts that aren't set up from charts that can't be read.
+func TestDataSaysWhetherHistoryIsConfigured(t *testing.T) {
+	for _, c := range []struct {
+		name           string
+		hist           Historian
+		configured, ok bool
+	}{
+		{"no history source", nil, false, false},
+		{"a failing source", &fakeHistory{err: errors.New("gone")}, true, false},
+		{"a working source", &fakeHistory{}, true, true},
+	} {
+		w := httptest.NewRecorder()
+		New(store.New(), c.hist, nil, false, false, nil, "").Handler().ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/api/data?range=1h", nil))
+		var d struct {
+			Configured *bool `json:"historyConfigured"`
+			OK         *bool `json:"historyOk"`
+		}
+		if err := json.Unmarshal(w.Body.Bytes(), &d); err != nil || d.Configured == nil || d.OK == nil {
+			t.Fatalf("%s: %d %s, %v", c.name, w.Code, w.Body, err)
+		}
+		if *d.Configured != c.configured || *d.OK != c.ok {
+			t.Errorf("%s: historyConfigured %v, historyOk %v; want %v, %v", c.name, *d.Configured, *d.OK, c.configured, c.ok)
+		}
+	}
+}

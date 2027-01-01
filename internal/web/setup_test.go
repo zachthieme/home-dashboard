@@ -155,3 +155,40 @@ func TestSetupDoesNotWaitForNetBox(t *testing.T) {
 type failing struct{}
 
 func (failing) Boards(context.Context) ([]netbox.Board, error) { return nil, errors.New("down") }
+
+// runbooksAnswer asks one of the pages' requests whether there's a Runbooks page.
+func runbooksAnswer(t *testing.T, h http.Handler, path string) bool {
+	t.Helper()
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, httptest.NewRequest(http.MethodGet, path, nil))
+	var d struct{ Runbooks *bool }
+	if err := json.Unmarshal(w.Body.Bytes(), &d); err != nil || d.Runbooks == nil {
+		t.Fatalf("%s: %d %s, %v", path, w.Code, w.Body, err)
+	}
+	return *d.Runbooks
+}
+
+// The Setup tab links to the runbooks whenever the Runbooks page is on, as the
+// top bar does, whether it reads them from a folder or from GitHub.
+func TestSetupAgreesWithHeaderOnRunbooks(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		on   func(*Server)
+		want bool
+	}{
+		{"off", func(*Server) {}, false},
+		{"from GitHub, without a folder", func(s *Server) { s.EnableRunbooks("", "https://github.com/me/runbooks") }, true},
+		{"from a folder", func(s *Server) { s.EnableRunbooks(t.TempDir(), "") }, true},
+	} {
+		s := New(store.New(), nil, nil, false, false, nil, "")
+		s.EnableSetup("", "", nil)
+		c.on(s)
+		h := s.Handler()
+		if got := runbooksAnswer(t, h, "/api/header"); got != c.want {
+			t.Errorf("%s: /api/header runbooks = %v, want %v", c.name, got, c.want)
+		}
+		if got := runbooksAnswer(t, h, "/api/setup"); got != c.want {
+			t.Errorf("%s: /api/setup runbooks = %v, want %v", c.name, got, c.want)
+		}
+	}
+}
