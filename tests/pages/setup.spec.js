@@ -158,3 +158,83 @@ test.describe("when something isn't answering", () => {
     await expect(page.locator('#notice')).toHaveText('The dashboard isn’t answering. What’s shown may be old.');
   });
 });
+
+test.describe('its buttons', () => {
+  const TWO = [BOARD, pi('example-board-two', '02:00:00:00:00:02')];
+  const erase = page => page.getByRole('button', { name: 'Erase and install' });
+  const check = page => page.getByRole('button', { name: 'Only check it' });
+  const started = dash => dash.sent.filter(s => s.path === 'api/setup/start').map(s => s.body);
+
+  test("Erase and install is off until the chosen Pi's exact name is typed, and off again after picking another", async ({ page, dash }) => {
+    await dash.open('setup.html', { 'api/setup': answer({ boards: TWO }) });
+    await page.getByRole('button', { name: /example-board-one/ }).click();
+    const confirm = page.locator('#confirm');
+    await expect(erase(page)).toBeDisabled();
+    for (const wrong of ['example-board', 'example-board-one-more', 'Example-Board-One', 'example-board-two']) {
+      await confirm.fill(wrong);
+      await expect(erase(page), `with "${wrong}" typed`).toBeDisabled();
+    }
+    await confirm.fill('  example-board-one ');
+    await expect(erase(page)).toBeEnabled();
+    await page.getByRole('button', { name: /example-board-two/ }).click();
+    await expect(confirm).toHaveValue('');
+    await expect(erase(page)).toBeDisabled();
+    await confirm.fill('example-board-one');
+    await expect(erase(page)).toBeDisabled();
+  });
+
+  // Two images, and the drives a check of example-board-one found, so that what it sends is what was chosen, not the first of each.
+  const choices = answer({
+    boards: TWO,
+    images: { ...IMAGES, 'pi5-next.raw': { model: 'Raspberry Pi 5', talos: 'v1.13.0' } },
+    job: job('check', 'done', ['Waiting for the Pi to start from the network', 'Found 2 drives'], { disks: '/dev/nvme0n1 NVMe drive; /dev/sda USB stick' }),
+  });
+  async function choose(page) {
+    await page.getByRole('button', { name: /example-board-one/ }).click();
+    await page.locator('#image').selectOption('pi5-next.raw');
+    await page.locator('#disk').selectOption('/dev/sda');
+    await page.locator('#password').fill('a password');
+  }
+
+  test('Erase and install sends the chosen Pi, image, drive and password, to install', async ({ page, dash }) => {
+    await dash.open('setup.html', { 'api/setup': choices, 'api/setup/start': {} });
+    await choose(page);
+    await page.locator('#confirm').fill('example-board-one');
+    await erase(page).click();
+    await expect.poll(() => started(dash)).toEqual([{ name: 'example-board-one', mode: 'install', image: 'pi5-next.raw', disk: '/dev/sda', password: 'a password' }]);
+  });
+
+  test('Only check it sends the chosen Pi, image, drive and password, to check', async ({ page, dash }) => {
+    await dash.open('setup.html', { 'api/setup': choices, 'api/setup/start': {} });
+    await choose(page);
+    await check(page).click();
+    await expect.poll(() => started(dash)).toEqual([{ name: 'example-board-one', mode: 'check', image: 'pi5-next.raw', disk: '/dev/sda', password: 'a password' }]);
+  });
+
+  test('with no password, neither button sends anything', async ({ page, dash }) => {
+    await dash.open('setup.html', { 'api/setup': answer({ boards: [BOARD] }), 'api/setup/start': {} });
+    await page.locator('#confirm').fill('example-board-one');
+    await expect(erase(page)).toBeEnabled();
+    await erase(page).click();
+    await check(page).click();
+    // Then one that does send, so the ones before it have had their chance.
+    await page.locator('#password').fill('a password');
+    await check(page).click();
+    await expect.poll(() => started(dash)).toEqual([{ name: 'example-board-one', mode: 'check', image: 'pi5.raw', disk: 'auto', password: 'a password' }]);
+  });
+
+  test('Stop waiting sends the password to api/setup/stop', async ({ page, dash }) => {
+    await dash.open('setup.html', { 'api/setup': answer({ boards: [BOARD], job: job('install', 'waiting', ['Waiting for the Pi to start from the network']) }), 'api/setup/stop': {} });
+    await page.locator('#halt-password').fill('a password');
+    await page.getByRole('button', { name: 'Stop waiting' }).click();
+    await expect.poll(() => dash.sent).toEqual([{ path: 'api/setup/stop', body: { password: 'a password' } }]);
+  });
+
+  test('if the answer is an error, its text shows by the form', async ({ page, dash }) => {
+    await dash.open('setup.html', { 'api/setup': answer({ boards: [BOARD] }), 'api/setup/start': () => ({ status: 403, json: { error: 'That isn’t the installer’s password.' } }) });
+    await page.locator('#password').fill('a wrong password');
+    await check(page).click();
+    await expect(page.locator('#error')).toHaveText('That isn’t the installer’s password.');
+    await expect(page.locator('#form')).toBeVisible();
+  });
+});
