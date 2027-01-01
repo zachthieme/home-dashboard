@@ -10,7 +10,7 @@ The page, its Setup tab and its Runbooks page have no login. Anyone who can open
 
 | Data | Source |
 |---|---|
-| Up/down, latency, failed checks | The dashboard connects to three public servers every minute. This needs nothing from UniFi. |
+| Up/down, latency, failed checks | The dashboard connects to three public servers every minute. |
 | Traffic, gateway CPU and memory, clients, last speed test, each UniFi device's state and firmware | The UDM's Network app, every 5 minutes, using an API key. See [the UniFi API](#the-unifi-api). |
 | Which nodes are up, and how the apps are doing | The Kubernetes API, read-only, every 5 minutes, or every 30 seconds while something is down |
 | Temperature, CPU, memory, disk and uptime of each machine; memory by app; failed jobs | VictoriaMetrics ([`METRICS_URL`](settings.md#charts)), every 5 minutes, from node-exporter, cAdvisor and kube-state-metrics. Without them, CPU and memory come from metrics-server and the rest is left out. |
@@ -18,7 +18,7 @@ The page, its Setup tab and its Runbooks page have no login. Anyone who can open
 | Firing alerts | Alertmanager's API, every 5 minutes. ntfy gets them straight from Alertmanager. |
 | Open issues | GitHub's API, every 5 minutes, using a token for private repos |
 | Contribution graph | The public GitHub profile page, every 5 minutes. The API leaves out private work in repos the token can't see. |
-| Runbooks | GitHub's API every 5 minutes, or a folder on every visit. See [the Runbooks page](#runbooks-page). |
+| Runbooks | GitHub's API, or a folder. See [the Runbooks page](#runbooks-page). |
 | Charts | VictoriaMetrics ([`METRICS_URL`](settings.md#charts)), from [the metrics this dashboard publishes](#metrics) |
 
 ## Outage
@@ -86,7 +86,7 @@ The Runbooks page is behind the book icon.
 
 The runbooks come from a GitHub repo or from a folder. [The settings](settings.md#runbooks) say which is used when.
 
-- **From GitHub,** it reads the Markdown files in the repo's runbooks folder, and the repo's top-level `CHANGELOG.md`, every 5 minutes. It downloads only the files that changed.
+- **From GitHub,** it reads the Markdown files in the repo's runbooks folder, and the repo's top-level `CHANGELOG.md`, every 5 minutes. It downloads only the runbooks that changed, but the `CHANGELOG.md` every time.
 - **From a folder,** it reads the files again on every visit.
 
 ### What the page shows
@@ -100,7 +100,7 @@ It understands the Markdown the runbooks use (headings, lists, tables, code, lin
 
 ## History and charts
 
-VictoriaMetrics keeps the history: 30 days in theverse-lab, of which the page shows up to 7. A restart loses nothing. After a restart, "Online since" is read back from the metrics.
+VictoriaMetrics keeps the history: 30 days in theverse-lab, of which the page shows up to 7. A restart loses nothing.
 
 ## When a source fails
 
@@ -109,17 +109,20 @@ The page says how old its data is, and stops saying "Online" when that data is o
 | Source | When it can't be read |
 |---|---|
 | UniFi | Its values disappear from `/metrics`, and `unifi_up` goes to 0. The internet checks keep working. |
-| VictoriaMetrics | The charts are empty and the page says so. The live status keeps working. |
+| VictoriaMetrics | The charts are empty and the page says so. The machines' temperatures and the other numbers that come only from it are missing too, and the page says the temperatures can't be read. The live status keeps working. |
+| Kubernetes API | The last numbers stay, marked as old, with the time they're from. [Needs attention](#needs-attention) is hidden. If the cluster has never been read, the page says it isn't answering. |
 | NetBox | The last layout of the tray stays. After a restart without NetBox, the nodes show without slots. |
-| Alertmanager | The bell shows `?`. |
-| GitHub's profile page | If GitHub changes the page, the contribution graph stops updating and says so. |
+| Alertmanager | If alerts were firing at the last read, the bell keeps their count, and its list says when it's from. Otherwise the bell shows `?`. |
+| ntfy | The bell's list says the feed isn't connected, so recent notifications may be missing. The dashboard keeps trying to reconnect, and firing alerts are still read from Alertmanager every 5 minutes. |
+| GitHub, for open issues | Each repo's last list stays, with the time it's from. If GitHub refused, the main page says to check the token. |
+| GitHub's profile page, for the contribution graph | If GitHub changes the page, the contribution graph stops updating and says so. |
 | GitHub, for runbooks | The last copy read stays. |
 
 ## Known limits
 
 ### The UniFi API
 
-Ubiquiti's documented API has no WAN latency, speed test or traffic history, so this uses the endpoints behind the UniFi web app (`stat/health` and `stat/device`). They are undocumented, and a UniFi update could change them. The internet checks would keep working.
+Ubiquiti's documented API has no WAN latency, speed test or traffic history, so this uses the endpoints behind the UniFi web app (`stat/health` and `stat/device`). They are undocumented, and a UniFi update could change them: see [when a source fails](#when-a-source-fails).
 
 ### Elsewhere on this page and in the settings
 
