@@ -1,0 +1,101 @@
+// The row of areas under "Open issues": it fits the window, however many areas
+// a repo has and however long their names, and looks as before where it fits.
+const { test, expect, ago, NOW } = require('./helper');
+
+const unix = seconds => NOW / 1000 - seconds;
+
+// The main page with only one repo's issues in it. Each area is [label, count],
+// and "bug" is a kind of issue, not an area, so its issues go under "Other".
+const withAreas = areas => ({
+  now: ago(0), step: 900, historyConfigured: true, historyOk: true, links: [],
+  status: { state: 'up', since: ago(86400), lastCheck: ago(20), latency: 12 },
+  gateway: { configured: false, ok: false },
+  history: { points: [{ t: unix(0), latency: 12, latencyMax: 20, loss: 0, rx: 4e7, tx: 9e6, cpu: 20, mem: 55 }], uptime: 100, loss: 0, outages: [] },
+  cluster: { configured: false, ok: false },
+  activity: { login: 'example', ok: true, refused: false, updated: ago(60), total: 0, days: [] },
+  repos: [{
+    name: 'example/home', ok: true, refused: false, updated: ago(60), more: false,
+    open: areas.flatMap(([label, count], a) => Array.from({ length: count }, (_, i) => ({
+      number: 100 * (a + 1) + i, title: `Issue ${i + 1} about ${label}`, url: 'https://github.com/example', labels: [label],
+    }))),
+  }],
+});
+
+const SIX = [['network', 6], ['storage', 5], ['monitoring', 4], ['power', 3], ['backup', 2], ['bug', 1]];
+const TEN = [...SIX.slice(0, 5), ['printers', 2], ['cameras', 1], ['lights', 1], ['heating', 1], ['bug', 1]];
+const LONG_NAME = [['network', 4], ['storage', 3], ['monitoring', 2], ['authentication', 1]];
+const CROWDED = { 'six areas': SIX, 'ten areas': TEN, 'four areas, one with a long name': LONG_NAME };
+
+const sideways = page => page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+
+const open = async (page, dash, areas) => {
+  await dash.open('index.html', { 'api/data': withAreas(areas) });
+  await expect(page.locator('.parts button')).toHaveCount(areas.length);
+};
+
+// How far each area's button sticks out of the window, and how far its name
+// sticks out of the button: all 0 if everything fits.
+const overhangs = page => page.locator('.parts button').evaluateAll(buttons => buttons.map(b => {
+  const box = b.getBoundingClientRect(), name = b.querySelector('span').getBoundingClientRect(), width = document.documentElement.clientWidth;
+  return {
+    name: b.querySelector('span').textContent,
+    outOfWindow: Math.max(0, -box.left, box.right - width),
+    outOfButton: Math.max(0, box.left - name.left, name.right - box.right),
+  };
+}));
+
+for (const width of [320, 375]) {
+  test.describe(`at ${width} pixels`, () => {
+    test.use({ viewport: { width, height: 800 } });
+
+    for (const [what, areas] of Object.entries(CROWDED)) {
+      test(`${what} fit the window`, async ({ page, dash }) => {
+        await open(page, dash, areas);
+        expect(await sideways(page)).toBe(0);
+        for (const o of await overhangs(page)) expect(o, o.name).toMatchObject({ outOfWindow: 0, outOfButton: 0 });
+      });
+    }
+  });
+}
+
+// Where everything fits on one row, the row looks as it did before it could
+// wrap. The widths and heights were measured on the styles before #17.
+const ONE_ROW = [
+  { width: 375, areas: [['network', 4], ['storage', 3], ['monitoring', 2], ['bug', 1]], widths: [84, 84, 84, 84], height: 71.5 },
+  { width: 375, areas: [['network', 1], ['storage', 1], ['monitoring', 1], ['bug', 1]], widths: [84, 84, 84, 84], height: 71.5 },
+  { width: 1280, areas: [['network', 20], ['storage', 1], ['monitoring', 1], ['power', 1], ['backup', 1], ['bug', 1]], widths: [742.6, 84, 84, 84, 84, 84], height: 71.5 },
+  { width: 1280, areas: [['network', 4], ['storage', 3], ['monitoring', 2], ['bug', 1]], widths: [467.5, 350.6, 233.7, 116.9], height: 49.75 },
+];
+
+for (const { width, areas, widths, height } of ONE_ROW) {
+  const counts = areas.map(a => a[1]).join(', ');
+  test.describe(`at ${width} pixels`, () => {
+    test.use({ viewport: { width, height: 800 } });
+
+    test(`${areas.length} areas with ${counts} issues stay on one row, as wide as before`, async ({ page, dash }) => {
+      await open(page, dash, areas);
+      const boxes = await page.locator('.parts button').evaluateAll(buttons => buttons.map(b => b.getBoundingClientRect().toJSON()));
+      for (const [n, box] of boxes.entries()) {
+        expect(box.top, `the top of area ${n + 1}`).toBe(boxes[0].top);
+        expect(box.height, `the height of area ${n + 1}`).toBe(height);
+        expect(Math.abs(box.width - widths[n]), `how much the width of area ${n + 1} changed`).toBeLessThanOrEqual(1);
+        if (n) expect(box.left - boxes[n - 1].right, `the gap before area ${n + 1}`).toBeCloseTo(3, 1);
+      }
+    });
+  });
+}
+
+test.describe('at 375 pixels', () => {
+  test.use({ viewport: { width: 375, height: 800 } });
+
+  test('the last of six areas is on the second row, and opens its issues', async ({ page, dash }) => {
+    await open(page, dash, SIX);
+    const first = page.locator('.parts button').first(), last = page.getByRole('button', { name: 'Other 1' });
+    expect((await last.boundingBox()).y).toBeGreaterThan((await first.boundingBox()).y);
+    await last.click();
+    await expect(last).toHaveAttribute('aria-expanded', 'true');
+    await expect(page.locator('#repos h4').last()).toHaveText('Other');
+    await expect(page.locator('#repos .found li a')).toHaveText(['Issue 1 about bug']);
+    expect(await sideways(page)).toBe(0);
+  });
+});
