@@ -3,3 +3,6 @@
 .env
 coverage.out
 .vetinari.local/
+node_modules/
+test-results/
+playwright-report/

@@ -18,9 +18,10 @@ Read [README.md](README.md) first, for what the dashboard does. Then read [docs/
 ## Checks
 
 - **Always:** `make test lint`.
+- **After changing anything in `internal/web/static` or `tests/pages`:** also `make test-pages`.
 - **After changing `go.mod` or the Go version:** also `make vuln`.
 - **After changing the `Dockerfile`, `go.mod` or the Go version:** also `make image`.
-- **If you can't run one,** say so in your final message. vetinari's containers have no Docker, and its checks are only lint and tests.
+- **If you can't run one,** say so in your final message. vetinari's containers have no Docker, and its checks are only lint, tests and page tests.
 
 ## Changelog
 

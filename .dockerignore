@@ -4,3 +4,6 @@ deploy
 data
 .env
 home-dashboard
+node_modules
+test-results
+playwright-report

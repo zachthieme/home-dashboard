@@ -1,4 +1,4 @@
-.PHONY: build run test lint vuln image publish release
+.PHONY: build run test test-pages lint vuln image publish release
 
 build:
 	go build -o home-dashboard .
@@ -8,6 +8,14 @@ run:
 
 test:
 	go test -race -count=1 ./...
+
+# Opens the pages in Chromium with made-up data. Needs Node and Chromium.
+test-pages: node_modules/.package-lock.json
+	npx playwright test
+
+# npm ci writes this file, so the packages are installed again only when they change.
+node_modules/.package-lock.json: package-lock.json
+	npm ci --no-fund --no-audit
 
 lint:
 	go vet ./...
@@ -50,5 +58,5 @@ publish:
 release:
 	@test "$$(git branch --show-current)" = main || { echo "switch to main first"; exit 1; }
 	@test -z "$$(git status --porcelain)" || { echo "commit or stash your changes first"; exit 1; }
-	$(MAKE) test lint vuln
+	$(MAKE) test lint test-pages vuln
 	git push origin main
