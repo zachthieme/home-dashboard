@@ -192,8 +192,8 @@ func run() error {
 	if u := env("ALERTMANAGER_URL", ""); u != "" {
 		srv.WatchAlerts(env("ALERTS_LINK", ""))
 		am := alerts.New(u)
-		poke := make(chan struct{}, 1)
-		wg.Go(func() { pollAlerts(ctx, am, srv, poke) })
+		wake := newPollWaker()
+		wg.Go(func() { pollAlerts(ctx, am, srv, wake) })
 		// The topic Alertmanager and UniFi notify: a new message means the
 		// firing list has likely changed, so it's read again at once.
 		if t := env("NTFY_TOPIC_URL", ""); t != "" {
@@ -201,10 +201,7 @@ func run() error {
 			wg.Go(func() {
 				ntfy.New(t).Run(ctx, 12*time.Hour, srv.SetFeed, func(e ntfy.Event) {
 					srv.AddEvent(time.Now(), e)
-					select {
-					case poke <- struct{}{}:
-					default:
-					}
+					wake.poke()
 				})
 			})
 		}
@@ -251,70 +248,135 @@ func resume(ctx context.Context, h *history.Client, st *store.Store) {
 	}
 }
 
-// pollUnifi reads the console until ctx ends.
-func pollUnifi(ctx context.Context, c *unifi.Client, srv *web.Server) {
-	tick := time.NewTicker(unifiEvery)
+// A pollLoop reads one source until its context ends: once at the start, then
+// every so often. It logs when reads start failing and when they work again,
+// not on every read.
+type pollLoop struct {
+	every     time.Duration // from the start of one read to the start of the next
+	failing   string        // warned, with the error, when reads start failing
+	again     string        // logged when they work again
+	againArgs []any         // added to again
+	wake      pollWaker     // if not nil, a poke reads again early, after pollSettle
+	log       *slog.Logger  // nil is slog.Default()
+}
+
+// pollSettle is how long a woken pollLoop waits before it reads: notifications
+// come in bursts, and one read after the burst is enough.
+const pollSettle = 2 * time.Second
+
+// A pollWaker asks a pollLoop to read again early. Make one with newPollWaker.
+type pollWaker chan struct{}
+
+func newPollWaker() pollWaker { return make(pollWaker, 1) }
+
+// poke wakes the loop, or does nothing if it's already been woken: it never
+// waits for the loop.
+func (w pollWaker) poke() {
+	select {
+	case w <- struct{}{}:
+	default:
+	}
+}
+
+// run calls read, which stores what it finds, until ctx ends. A read that
+// ctx ends during logs nothing.
+func (p pollLoop) run(ctx context.Context, read func() error) {
+	p.runPaced(ctx, func() (time.Duration, error) { return 0, read() })
+}
+
+// runPaced is run for a source that picks its own wait: read returns how long
+// to wait for the next read, counted from when it returns, or 0 for every.
+func (p pollLoop) runPaced(ctx context.Context, read func() (time.Duration, error)) {
+	log := p.log
+	if log == nil {
+		log = slog.Default()
+	}
+	tick := time.NewTicker(p.every)
 	defer tick.Stop()
 	failing := false
+	var wait time.Duration
 	for {
-		h, err := c.Health(ctx)
+		if wait > 0 {
+			tick.Reset(p.every) // back to every, counted from this read
+		}
+		var err error
+		wait, err = read()
 		if ctx.Err() != nil {
 			return
 		}
-		srv.SetGateway(time.Now(), h, err)
-		if err == nil {
-			devices, derr := c.Devices(ctx)
-			srv.SetDevices(devices, derr)
-			err = derr
-		} else {
-			srv.SetDevices(nil, err)
-		}
 		switch {
-		case err != nil && !failing: // log the change, not every poll
-			slog.Warn("UniFi is not answering", "err", err)
+		case err != nil && !failing: // log the change, not every read
+			log.Warn(p.failing, "err", err)
 		case err == nil && failing:
-			slog.Info("UniFi is answering again")
+			log.Info(p.again, p.againArgs...)
 		}
 		failing = err != nil
+		next := tick.C
+		if wait > 0 {
+			next = time.After(wait)
+		}
 		select {
 		case <-ctx.Done():
 			return
-		case <-tick.C:
+		case <-next:
+		case <-p.wake:
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(pollSettle):
+			}
+			select {
+			case <-p.wake: // part of the same burst: this read covers it
+			default:
+			}
 		}
 	}
 }
 
-// poll calls read, which stores what it finds, until ctx ends.
+// poll calls read, which stores what it finds, every so often until ctx ends.
 func poll(ctx context.Context, what string, every time.Duration, read func() error) {
-	tick := time.NewTicker(every)
-	defer tick.Stop()
-	failing := false
-	for {
-		err := read()
+	pollLoop{every: every, failing: "can't read " + what, again: "reading " + what + " again"}.run(ctx, read)
+}
+
+// pollGitHub calls read, which stores what it finds from GitHub, until ctx ends.
+func pollGitHub(ctx context.Context, what string, read func() error) {
+	pollLoop{
+		every:     githubEvery,
+		failing:   "can't read from GitHub",
+		again:     "reading from GitHub again",
+		againArgs: []any{"what", what},
+	}.run(ctx, read)
+}
+
+// pollUnifi reads the console until ctx ends: its health, then its devices.
+func pollUnifi(ctx context.Context, c *unifi.Client, srv *web.Server) {
+	p := pollLoop{every: unifiEvery, failing: "UniFi is not answering", again: "UniFi is answering again"}
+	p.run(ctx, func() error {
+		h, err := c.Health(ctx)
 		if ctx.Err() != nil {
-			return
+			return err
 		}
-		switch {
-		case err != nil && !failing: // log the change, not every poll
-			slog.Warn("can't read "+what, "err", err)
-		case err == nil && failing:
-			slog.Info("reading " + what + " again")
+		srv.SetGateway(time.Now(), h, err)
+		if err != nil {
+			srv.SetDevices(nil, err) // not asked for
+			return err
 		}
-		failing = err != nil
-		select {
-		case <-ctx.Done():
-			return
-		case <-tick.C:
+		devices, err := c.Devices(ctx)
+		if ctx.Err() != nil {
+			return err
 		}
-	}
+		srv.SetDevices(devices, err)
+		return err
+	})
 }
 
 // pollCluster reads the cluster's health until ctx ends, and what its metrics
 // say if hist isn't nil. Without metrics the page still shows what's up.
+// While something is down, it reads again sooner, to show it recovering.
 func pollCluster(ctx context.Context, c *kube.Client, hist *history.Client, apps []fleet.App, srv *web.Server) {
-	metricsFailing := false
-	failing := false
-	for {
+	metricsFailing := false // warned once, apart from the cluster's own failures
+	p := pollLoop{every: kubeEvery, failing: "the cluster is not answering", again: "the cluster is answering again"}
+	p.runPaced(ctx, func() (time.Duration, error) {
 		h, err := c.Health(ctx)
 		var m *fleet.Metrics
 		if hist != nil && err == nil {
@@ -325,83 +387,26 @@ func pollCluster(ctx context.Context, c *kube.Client, hist *history.Client, apps
 			metricsFailing = merr != nil
 		}
 		if ctx.Err() != nil {
-			return
+			return 0, err
 		}
 		view := fleet.Build(h, m, apps)
 		srv.SetCluster(time.Now(), h, view, err)
-		wait := kubeEvery
 		if err != nil || !view.Settled(h) {
-			wait = kubeRecheck
+			return kubeRecheck, err
 		}
-		switch {
-		case err != nil && !failing: // log the change, not every poll
-			slog.Warn("the cluster is not answering", "err", err)
-		case err == nil && failing:
-			slog.Info("the cluster is answering again")
-		}
-		failing = err != nil
-		select {
-		case <-ctx.Done():
-			return
-		case <-time.After(wait):
-		}
-	}
+		return kubeEvery, nil // counted from the end of this read, like the recheck
+	})
 }
 
-// pollAlerts reads what Alertmanager has firing until ctx ends.
-func pollAlerts(ctx context.Context, c *alerts.Client, srv *web.Server, poke <-chan struct{}) {
-	tick := time.NewTicker(alertsEvery)
-	defer tick.Stop()
-	failing := false
-	for {
+// pollAlerts reads what Alertmanager has firing until ctx ends, and again soon
+// after wake is poked.
+func pollAlerts(ctx context.Context, c *alerts.Client, srv *web.Server, wake pollWaker) {
+	p := pollLoop{every: alertsEvery, failing: "Alertmanager is not answering", again: "Alertmanager is answering again", wake: wake}
+	p.run(ctx, func() error {
 		found, err := c.Firing(ctx)
-		if ctx.Err() != nil {
-			return
+		if ctx.Err() == nil {
+			srv.SetAlerts(time.Now(), found, err)
 		}
-		srv.SetAlerts(time.Now(), found, err)
-		switch {
-		case err != nil && !failing: // log the change, not every poll
-			slog.Warn("Alertmanager is not answering", "err", err)
-		case err == nil && failing:
-			slog.Info("Alertmanager is answering again")
-		}
-		failing = err != nil
-		select {
-		case <-ctx.Done():
-			return
-		case <-tick.C:
-		case <-poke:
-			// A burst of notifications comes at once; let it settle, then read.
-			select {
-			case <-ctx.Done():
-				return
-			case <-time.After(2 * time.Second):
-			}
-		}
-	}
-}
-
-// pollGitHub calls read, which stores what it finds, until ctx ends.
-func pollGitHub(ctx context.Context, what string, read func() error) {
-	tick := time.NewTicker(githubEvery)
-	defer tick.Stop()
-	failing := false
-	for {
-		err := read()
-		if ctx.Err() != nil {
-			return
-		}
-		switch {
-		case err != nil && !failing: // log the change, not every poll
-			slog.Warn("can't read from GitHub", "err", err)
-		case err == nil && failing:
-			slog.Info("reading from GitHub again", "what", what)
-		}
-		failing = err != nil
-		select {
-		case <-ctx.Done():
-			return
-		case <-tick.C:
-		}
-	}
+		return err
+	})
 }
