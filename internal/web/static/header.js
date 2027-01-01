@@ -33,7 +33,7 @@
     if (bar.dataset.shown === shown) return;
     bar.dataset.shown = shown;
     bar.replaceChildren(alertsMenu, ...data.links.map(g => {
-      const list = el('ul', { hidden: true }, ...g.links.map(l => el('li', {}, el('a', { href: l.url }, l.name, el('small', { textContent: l.note || '' })))));
+      const list = el('ul', { hidden: true }, ...g.links.map(l => el('li', {}, el('a', { href: l.url }, l.name, ...(l.note ? [el('small', { textContent: l.note })] : [])))));
       const button = el('button', { type: 'button', textContent: g.name, ariaExpanded: 'false', onclick: () => {
         closeMenus(button);
         list.hidden = !list.hidden; button.ariaExpanded = String(!list.hidden);

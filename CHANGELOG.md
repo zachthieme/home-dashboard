@@ -16,6 +16,12 @@
 **Improvements:**
 - [user] The top bar is the same on every page, with the bell and all the menus. Before, Setup and Runbooks had only some of the icons.
 - [user] The Runbooks page opens on what the lab is for, how changes are made and where to start. The text is `README.md` in the runbooks folder.
+- [user] The Runbooks page also has the changelogs of the lab and of this dashboard, and lists both repos' open issues under "What's still open". The lab's comes from a `CHANGELOG.md` in the runbooks folder; the dashboard's is built in.
+- [user] The Runbooks page has a search, which looks in the runbooks and both changelogs. Pressing / jumps to it.
+- [user] The Setup page has a new look: numbered steps for an install, its progress by stage, and the scan and the last install to the side.
+- [user] The Setup page says what to do when no Pi is free to install, how to add a new one, and what stands in the way for one that's in the cluster or has no image. Before, it showed greyed-out Pis and no reason.
+- [ops] The Setup page no longer waits for NetBox: it shows the last list of Pis and renews it in the background. Starting an install still asks NetBox first.
+- [user] A menu in the top bar is only as wide as what's in it.
 - [user] The outage summary sits under "Online" and the last update, instead of below the graphs.
 - [internal] The top bar is one component, `header.js`, with its own data at `/api/header`. Alerts moved there from `/api/data`.
 - [user] The top bar has a home icon, then the bell and the menus. Setup is a gear on the right.

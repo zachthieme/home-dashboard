@@ -16,12 +16,20 @@
 <main class="band">
   <p id="notice" role="status" hidden></p>
   <nav aria-label="Runbooks">
+    <search><input id="find" type="search" placeholder="Search" aria-label="Search the runbooks and changelogs" autocomplete="off" spellcheck="false"></search>
     <h2>Runbooks</h2>
     <ul id="books"></ul>
+    <h2 id="changes-title" hidden>What’s changed</h2>
+    <ul id="changes"></ul>
   </nav>
+  <section id="results" aria-label="Search results" hidden>
+    <p id="found" role="status"></p>
+    <div id="hits"></div>
+  </section>
   <article id="pick" hidden></article>
   <article id="book" hidden>
-    <a id="back" href="#">All runbooks</a>
+    <a id="back" href="#">Back to the list</a>
+    <button id="again" type="button" hidden>Back to the results</button>
     <h1 id="title" tabindex="-1"></h1>
     <div id="text"></div>
     <p><a id="source">Edit on GitHub</a></p>

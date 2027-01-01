@@ -15,6 +15,12 @@ func (s *Server) EnableRunbooks(dir, source string) {
 	s.runbooks, s.runbookSource = dir, source
 }
 
+// SetChangelog gives the dashboard's own changelog, as Markdown.
+func (s *Server) SetChangelog(text string) {
+	_, s.changelog, _ = strings.Cut(strings.TrimSpace(text), "\n") // without the title
+	s.changelog = strings.TrimSpace(s.changelog)
+}
+
 // Runbook is one file.
 type Runbook struct {
 	Name  string `json:"name"` // without .md
@@ -47,9 +53,22 @@ func readRunbooks(dir string) ([]Runbook, error) {
 	return books, nil
 }
 
-// introName is the file shown before a runbook is picked. Git hosts show it on
-// the folder, too.
-const introName = "README"
+// Two files in the folder aren't runbooks: the one shown before a runbook is
+// picked (Git hosts show it on the folder, too), and the lab's changelog.
+const (
+	introName   = "README"
+	changesName = "CHANGELOG"
+)
+
+// take removes the named file from books and returns it, or nil.
+func take(books []Runbook, name string) (*Runbook, []Runbook) {
+	i := slices.IndexFunc(books, func(b Runbook) bool { return b.Name == name })
+	if i < 0 {
+		return nil, books
+	}
+	b := books[i]
+	return &b, slices.Delete(books, i, i+1)
+}
 
 func (s *Server) runbookList(w http.ResponseWriter, _ *http.Request) {
 	books, err := readRunbooks(s.runbooks)
@@ -58,14 +77,24 @@ func (s *Server) runbookList(w http.ResponseWriter, _ *http.Request) {
 		problem(w, http.StatusInternalServerError, "The runbooks can't be read.")
 		return
 	}
-	var intro *Runbook
-	if i := slices.IndexFunc(books, func(b Runbook) bool { return b.Name == introName }); i >= 0 {
-		b := books[i]
-		intro, books = &b, slices.Delete(books, i, i+1)
+	intro, books := take(books, introName)
+	lab, books := take(books, changesName)
+	changes := []Runbook{}
+	if lab != nil {
+		lab.Title = "Changes to the lab"
+		changes = append(changes, *lab)
 	}
+	if s.changelog != "" {
+		changes = append(changes, Runbook{"dashboard-changes", "Changes to this dashboard", s.changelog})
+	}
+	s.mu.Lock()
+	repos := slices.Clone(s.repos)
+	s.mu.Unlock()
 	reply(w, http.StatusOK, struct {
-		Source string    `json:"source"`
-		Intro  *Runbook  `json:"intro"` // null without a README
-		Books  []Runbook `json:"books"`
-	}{s.runbookSource, intro, books})
+		Source  string    `json:"source"`
+		Intro   *Runbook  `json:"intro"` // null without a README
+		Books   []Runbook `json:"books"`
+		Changes []Runbook `json:"changes"`
+		Repos   []Repo    `json:"repos"` // their open issues
+	}{s.runbookSource, intro, books, changes, repos})
 }

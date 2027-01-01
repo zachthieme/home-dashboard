@@ -3,6 +3,7 @@ package main
 
 import (
 	"context"
+	_ "embed"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -27,6 +28,9 @@ import (
 	"github.com/zachthieme/home-dashboard/internal/unifi"
 	"github.com/zachthieme/home-dashboard/internal/web"
 )
+
+//go:embed CHANGELOG.md
+var changelog string
 
 const (
 	probeEvery   = time.Minute // is the internet up?
@@ -119,6 +123,7 @@ func run() error {
 	}
 	if dir := env("RUNBOOKS_DIR", ""); dir != "" {
 		srv.EnableRunbooks(dir, env("RUNBOOKS_URL", ""))
+		srv.SetChangelog(changelog)
 	}
 	prober := &probe.Prober{
 		Targets: strings.Fields(env("PROBE_TARGETS", "1.1.1.1:443 8.8.8.8:443 9.9.9.9:443")),

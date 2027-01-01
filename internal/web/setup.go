@@ -22,9 +22,12 @@ type Boards interface {
 	Boards(ctx context.Context) ([]netbox.Board, error)
 }
 
-// boardsFor is how long the list of boards is reused: NetBox takes a second or
-// two, and the page asks every few seconds while something is going on.
+// boardsFor is how long the list of boards is good for. NetBox can take seconds
+// to answer, so the page gets the last list at once and a newer one next time.
 const boardsFor = time.Minute
+
+// statusWait is how long the page waits for a service that isn't answering.
+const statusWait = 3 * time.Second
 
 const maxAnswer = 1 << 20
 
@@ -35,35 +38,57 @@ type setup struct {
 	boards             Boards
 	client             *http.Client
 
-	mu     sync.Mutex
-	list   []netbox.Board
-	listAt time.Time
-	err    error
+	mu      sync.Mutex
+	list    []netbox.Board
+	listAt  time.Time // when it was last asked for
+	err     error     // why the last try failed; list is then the one before
+	reading bool
 }
 
 // EnableSetup turns on the Setup tab. Either address may be empty.
 func (s *Server) EnableSetup(installer, scanner string, boards Boards) {
 	s.setup = &setup{installer: strings.TrimRight(installer, "/"), scanner: strings.TrimRight(scanner, "/"), boards: boards,
 		client: &http.Client{Timeout: 10 * time.Second}}
+	if boards != nil {
+		go func() { _, _ = s.setup.fresh(context.Background()) }() // ready for the first visit
+	}
 }
 
-func (u *setup) known(ctx context.Context) ([]netbox.Board, error) {
-	u.mu.Lock()
-	defer u.mu.Unlock()
+// fresh asks NetBox for the boards now. Whatever erases a drive uses this one.
+func (u *setup) fresh(ctx context.Context) ([]netbox.Board, error) {
 	if u.boards == nil {
 		return nil, errors.New("NetBox isn't configured")
 	}
-	if time.Since(u.listAt) > boardsFor || u.err != nil {
-		u.list, u.err = u.boards.Boards(ctx)
-		u.listAt = time.Now()
-	}
-	return u.list, u.err
-}
-
-func (u *setup) forget() {
+	u.mu.Lock()
+	u.reading = true
+	u.mu.Unlock()
+	list, err := u.boards.Boards(ctx)
 	u.mu.Lock()
 	defer u.mu.Unlock()
-	u.listAt = time.Time{}
+	u.reading, u.listAt, u.err = false, time.Now(), err
+	if err == nil {
+		u.list = list
+	}
+	return list, err
+}
+
+// known returns the last list without waiting, and renews it in the background
+// when it's old. Only the very first call has to wait.
+func (u *setup) known(ctx context.Context) ([]netbox.Board, error) {
+	u.mu.Lock()
+	list, err, never := u.list, u.err, u.listAt.IsZero()
+	old := !u.reading && time.Since(u.listAt) > boardsFor
+	if old && !never {
+		u.reading = true // one at a time
+	}
+	u.mu.Unlock()
+	if u.boards == nil || never {
+		return u.fresh(ctx)
+	}
+	if old {
+		go func() { _, _ = u.fresh(context.WithoutCancel(ctx)) }()
+	}
+	return list, err
 }
 
 // call asks one of the services and returns its status and JSON answer.
@@ -121,37 +146,59 @@ func (s *Server) setupStatus(w http.ResponseWriter, r *http.Request) {
 			OK         bool            `json:"ok"`
 			Status     json.RawMessage `json:"status,omitempty"`
 		} `json:"scanner"`
-		Boards   []setupBoard `json:"boards"`
-		BoardsOK bool         `json:"boardsOk"`
-		Runbooks bool         `json:"runbooks"`
+		Boards    []setupBoard `json:"boards"`
+		BoardsOK  bool         `json:"boardsOk"`
+		ClusterOK bool         `json:"clusterOk"` // false: inCluster can't be trusted
+		NetBox    string       `json:"netbox,omitempty"`
+		Runbooks  bool         `json:"runbooks"`
 	}
 	out.Runbooks = s.runbooks != ""
 	out.Boards = []setupBoard{}
+	out.NetBox = s.linkTo("NetBox")
+	quick, cancel := context.WithTimeout(r.Context(), statusWait)
+	defer cancel()
 	var wg sync.WaitGroup
 	if u.installer != "" {
 		out.Installer.Configured = true
 		wg.Go(func() {
-			code, got, err := u.call(r.Context(), http.MethodGet, u.installer+"/status", nil)
+			code, got, err := u.call(quick, http.MethodGet, u.installer+"/status", nil)
 			out.Installer.OK, out.Installer.Status = err == nil && code == http.StatusOK, got
 		})
 	}
 	if u.scanner != "" {
 		out.Scanner.Configured = true
 		wg.Go(func() {
-			code, got, err := u.call(r.Context(), http.MethodGet, u.scanner+"/status", nil)
+			code, got, err := u.call(quick, http.MethodGet, u.scanner+"/status", nil)
 			out.Scanner.OK, out.Scanner.Status = err == nil && code == http.StatusOK, got
 		})
 	}
 	wg.Go(func() {
-		boards, err := u.known(r.Context())
+		read := u.known
+		if r.URL.Query().Has("fresh") {
+			read = u.fresh
+		}
+		boards, err := read(r.Context())
 		out.BoardsOK = err == nil
-		nodes, _ := s.nodes()
+		nodes, ok := s.nodes()
+		out.ClusterOK = ok
 		for _, b := range boards {
 			out.Boards = append(out.Boards, setupBoard{b, slices.Contains(nodes, b.Name)})
 		}
 	})
 	wg.Wait()
 	reply(w, http.StatusOK, out)
+}
+
+// linkTo returns the address of the named link in the top bar, or "".
+func (s *Server) linkTo(name string) string {
+	for _, g := range s.links {
+		for _, l := range g.Links {
+			if strings.EqualFold(l.Name, name) {
+				return l.URL
+			}
+		}
+	}
+	return ""
 }
 
 // nodes lists the cluster's nodes, and whether that list is current.
@@ -178,7 +225,7 @@ func (s *Server) setupStart(w http.ResponseWriter, r *http.Request) {
 		problem(w, http.StatusBadRequest, "The request couldn't be read.")
 		return
 	}
-	boards, err := u.known(r.Context())
+	boards, err := u.fresh(r.Context())
 	if err != nil {
 		problem(w, http.StatusBadGateway, "NetBox isn't answering, so the Pi's address isn't known.")
 		return
@@ -215,7 +262,6 @@ func (s *Server) setupStop(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) setupScan(w http.ResponseWriter, r *http.Request) {
-	s.setup.forget() // the scan may add what the list is missing
 	s.setup.relay(w, r, s.setup.scanner, "/scan", nil)
 }
 

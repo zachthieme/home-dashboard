@@ -12,36 +12,84 @@
 <div id="topbar" class="topbar band"></div>
 <script src="common.js"></script>
 <script src="header.js"></script>
-<main>
-  <p id="notice" class="band" role="status" hidden></p>
-  <section id="scan" class="band" hidden>
-    <h2>Scan the network into NetBox</h2>
-    <p>Records what UniFi and Kubernetes see right now. It also runs every morning.</p>
-    <div class="row"><button id="scan-now" type="button" class="act">Scan now</button><span id="scan-state" role="status"></span></div>
-    <ul id="scan-log" class="log" hidden></ul>
-  </section>
-  <section id="install" class="band" hidden>
-    <h2>Install Talos on a Pi</h2>
-    <p>A check starts the Pi from the network and lists its drives, without writing anything. An install erases the drive. <a id="how" href="runbooks.html#install-over-the-network" hidden>Read the runbook</a></p>
-    <div id="job" hidden>
-      <div class="row"><h3 id="job-title"></h3></div>
-      <p id="job-hint"></p>
-      <ul id="job-log" class="log"></ul>
+<main class="band">
+  <p id="notice" role="status" hidden></p>
+  <p id="loading">Looking for Pis…</p>
+  <section id="install" hidden>
+    <div class="lead">
+      <h1>Install Talos on a Pi</h1>
+      <p>Over the network, with nothing to flash by hand. <a id="how" href="runbooks.html#install-over-the-network" hidden>Read the runbook</a></p>
     </div>
-    <ul id="pis"></ul>
-    <form id="form" hidden>
-      <label>Image<select id="image"></select></label>
-      <label>Drive<select id="disk"></select></label>
-      <label>Installer password<input id="password" type="password" autocomplete="off" required></label>
-      <label id="confirm-label">To install, type the Pi’s name<input id="confirm" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
-      <div class="row">
-        <button id="check" type="submit" class="act plain">Check</button>
-        <button id="erase" type="button" class="act danger" disabled>Erase and install</button>
-        <button id="stop" type="button" class="act plain" hidden>Stop waiting</button>
-      </div>
-      <p id="error" class="row" role="alert"></p>
-    </form>
+
+    <div id="now" hidden>
+      <h2 id="now-title" tabindex="-1"></h2>
+      <ol id="stages"></ol>
+      <p id="now-hint"></p>
+      <ul id="now-log" class="log"></ul>
+    </div>
+
+    <div id="steps">
+      <section>
+        <h2>Pick a Pi</h2>
+        <div id="ready" class="pis"></div>
+        <p id="none" hidden></p>
+        <details id="new">
+          <summary>It’s a new Pi, or it isn’t listed</summary>
+          <ol>
+            <li>Plug it into the TALOS network.</li>
+            <li>Add it to <a id="netbox">NetBox</a>: a device of type Raspberry Pi, with an interface called <code>eth0</code> that has the Pi’s MAC address as its primary one.</li>
+            <li><button id="again" type="button" class="act plain">Look again</button> <span id="again-state" role="status"></span></li>
+          </ol>
+        </details>
+        <details id="members">
+          <summary></summary>
+          <p>These can’t be erased while the cluster is using them. Pick one to see what to do first.</p>
+          <div id="inside" class="pis"></div>
+        </details>
+      </section>
+
+      <section id="blocked" hidden>
+        <h2 id="blocked-title"></h2>
+        <ol id="blocked-steps"></ol>
+      </section>
+
+      <form id="form" hidden>
+        <section id="what">
+          <h2>Choose what goes on it</h2>
+          <div class="fields">
+            <label>Image<select id="image"></select></label>
+            <label>Drive<select id="disk"></select></label>
+          </div>
+        </section>
+        <section id="go">
+          <h2 id="go-title">Check it, then install</h2>
+          <div class="fields"><label>Installer password<input id="password" type="password" autocomplete="off" required></label></div>
+          <div id="choices">
+            <div><h3>Check</h3><p>Starts the Pi and lists its drives. Nothing is written.</p><button id="check" type="submit" class="act plain">Check this Pi</button></div>
+            <div class="danger"><h3>Install</h3><p id="erases"></p><label id="confirm-label"><span></span><input id="confirm" autocomplete="off" autocapitalize="off" spellcheck="false"></label><button id="erase" type="button" class="act danger" disabled>Erase and install</button></div>
+          </div>
+          <button id="stop" type="button" class="act plain" hidden>Stop waiting</button>
+          <p id="error" role="alert"></p>
+        </section>
+      </form>
+    </div>
   </section>
+
+  <aside>
+    <section id="scan" hidden>
+      <h2>Scan the network</h2>
+      <p>Records what UniFi and Kubernetes see right now in NetBox. It also runs every morning.</p>
+      <button id="scan-now" type="button" class="act">Scan now</button>
+      <p id="scan-state" role="status"></p>
+      <ul id="scan-log" class="log" hidden></ul>
+    </section>
+    <section id="last" hidden>
+      <h2>Last time</h2>
+      <p id="last-title"></p>
+      <p id="last-hint"></p>
+      <details><summary>What happened</summary><ul id="last-log" class="log"></ul></details>
+    </section>
+  </aside>
 </main>
 </body>
 </html>

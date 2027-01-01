@@ -167,6 +167,7 @@ type Server struct {
 	setup   *setup // nil: no Setup tab
 
 	runbooks, runbookSource string // folder and its web address; no folder, no Runbooks page
+	changelog               string // the dashboard's own
 
 	mu       sync.Mutex
 	gw       Gateway

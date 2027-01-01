@@ -4,10 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -36,7 +38,7 @@ func TestSetup(t *testing.T) {
 		_, _ = w.Write([]byte(`{"job":null}`))
 	}))
 	defer back.Close()
-	s := New(store.New(), nil, nil, false, true, nil, "")
+	s := New(store.New(), nil, []LinkGroup{{Links: []Link{{Name: "NetBox", URL: "https://nb.example"}}}}, false, true, nil, "")
 	s.EnableSetup(back.URL, back.URL, fakeBoards{})
 	h := s.Handler()
 	post := func(path, body, origin string) int {
@@ -84,12 +86,14 @@ func TestSetup(t *testing.T) {
 	h.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/api/setup", nil))
 	var d struct {
 		Installer, Scanner struct{ OK bool }
+		ClusterOK          bool
+		NetBox             string
 		Boards             []struct {
 			Name      string
 			InCluster bool
 		}
 	}
-	if err := json.Unmarshal(w.Body.Bytes(), &d); err != nil || !d.Installer.OK || !d.Scanner.OK || len(d.Boards) != 2 || d.Boards[0].InCluster || !d.Boards[1].InCluster {
+	if err := json.Unmarshal(w.Body.Bytes(), &d); err != nil || !d.Installer.OK || !d.Scanner.OK || !d.ClusterOK || d.NetBox != "https://nb.example" || len(d.Boards) != 2 || d.Boards[0].InCluster || !d.Boards[1].InCluster {
 		t.Errorf("status %+v, %v", d, err)
 	}
 }
@@ -107,6 +111,45 @@ func TestSetupOff(t *testing.T) {
 	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"boardsOk":false`) {
 		t.Errorf("with everything down: %d %s", w.Code, w.Body)
 	}
+}
+
+// slowBoards takes its time, and counts how often it's asked.
+type slowBoards struct {
+	wait  chan struct{}
+	asked atomic.Int32
+}
+
+func (b *slowBoards) Boards(context.Context) ([]netbox.Board, error) {
+	n := b.asked.Add(1)
+	if n > 1 {
+		<-b.wait
+	}
+	return []netbox.Board{{Name: fmt.Sprint("pi", n)}}, nil
+}
+
+func TestSetupDoesNotWaitForNetBox(t *testing.T) {
+	b := &slowBoards{wait: make(chan struct{})}
+	u := &setup{boards: b}
+	if got, err := u.known(t.Context()); err != nil || got[0].Name != "pi1" {
+		t.Fatalf("first read = %v, %v", got, err)
+	}
+	u.listAt = time.Now().Add(-2 * boardsFor)
+	for range 3 { // NetBox is stuck: the old list comes at once, and it's asked only once more
+		if got, _ := u.known(t.Context()); got[0].Name != "pi1" {
+			t.Fatalf("while waiting = %v", got)
+		}
+	}
+	close(b.wait)
+	for range 200 {
+		if got, _ := u.known(t.Context()); got[0].Name == "pi2" {
+			if n := b.asked.Load(); n != 2 {
+				t.Errorf("asked %d times, want 2", n)
+			}
+			return
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	t.Error("the new list never arrived")
 }
 
 type failing struct{}
