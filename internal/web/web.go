@@ -448,8 +448,18 @@ func (s *Server) data(w http.ResponseWriter, r *http.Request) {
 
 // header is what the bar at the top of every page shows.
 func (s *Server) header(w http.ResponseWriter, _ *http.Request) {
+	now := time.Now()
 	s.mu.Lock()
 	al := s.alerts
+	// Leave out notifications that have grown too old since the last one
+	// arrived. A new slice, so the stored list, and any other request's copy
+	// of it, stay as they are.
+	al.Recent = make([]ntfy.Event, 0, len(s.alerts.Recent))
+	for _, e := range s.alerts.Recent {
+		if now.Sub(e.Time) <= keepEvents {
+			al.Recent = append(al.Recent, e)
+		}
+	}
 	s.mu.Unlock()
 	w.Header().Set("Cache-Control", "no-store")
 	reply(w, http.StatusOK, struct {
@@ -458,7 +468,7 @@ func (s *Server) header(w http.ResponseWriter, _ *http.Request) {
 		Alerts   Alerts      `json:"alerts"`
 		Setup    bool        `json:"setup"`    // there's a Setup tab
 		Runbooks bool        `json:"runbooks"` // there's a Runbooks page
-	}{time.Now(), s.links, al, s.setup != nil, s.runbooksOn})
+	}{now, s.links, al, s.setup != nil, s.runbooksOn})
 }
 
 // Handler returns the routes. /healthz reports on this process only: if it

@@ -31,7 +31,7 @@ A bell at the left of the links bar shows how many alerts are firing: red if any
 
 Silenced and inhibited alerts are left out, and so are Watchdog and InfoInhibitor, which fire on purpose.
 
-With an ntfy topic set, the bell also lists the topic's newest notifications, up to 50: Alertmanager's, and anything else sent there, like UniFi alarms. Those older than 12 hours are dropped when the next one arrives. A new notification refreshes the firing list at once.
+With an ntfy topic set, the bell also lists the topic's newest notifications from the last 12 hours, up to 50: Alertmanager's, and anything else sent there, like UniFi alarms. A new notification refreshes the firing list at once.
 
 ## Open issues
 
