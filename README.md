@@ -65,7 +65,10 @@ It publishes what it measures at `/metrics` (Prometheus format) and keeps no his
 make run     # http://localhost:8080
 make test
 make lint
+make vuln    # known vulnerabilities the code can reach
 ```
+
+`go.mod` asks for Go 1.26.12 or newer; an older Go downloads it by itself. `make vuln` runs a pinned `govulncheck` with `go run`, so there's nothing to install.
 
 ## Changelog
 
@@ -78,7 +81,7 @@ Add a line to [CHANGELOG.md](CHANGELOG.md) with every change. It follows the for
 
 ## Deploy to theverse-lab
 
-Commit, then run `make release`. It runs the tests and linter on this machine, and pushes to `main` only if they pass. GitHub then builds and publishes `ghcr.io/zachthieme/home-dashboard`, tagged with the commit's full SHA. It doesn't run the tests, so don't push to `main` directly. The Kubernetes manifest, the API key steps and the upgrade steps are in the home-lab repo, under `clusters/theverse-lab/apps/home-dashboard/`. Omni applies it from there.
+Commit, then run `make release`. It runs the tests, the linter and `govulncheck` on this machine, and pushes to `main` only if they pass. It doesn't push if `govulncheck` finds a vulnerability the code can reach, or can't run. GitHub then builds and publishes `ghcr.io/zachthieme/home-dashboard`, tagged with the commit's full SHA. Its builder, `golang:1.26-alpine`, doesn't download Go, so the build fails if that image is older than `go.mod` asks for. GitHub doesn't run the tests, so don't push to `main` directly. The Kubernetes manifest, the API key steps and the upgrade steps are in the home-lab repo, under `clusters/theverse-lab/apps/home-dashboard/`. Omni applies it from there.
 
 ## Licence
 
