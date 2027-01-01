@@ -17,6 +17,10 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/zachthieme/home-dashboard/internal/alerts"
+	"github.com/zachthieme/home-dashboard/internal/fleet"
+	"github.com/zachthieme/home-dashboard/internal/history"
+	"github.com/zachthieme/home-dashboard/internal/kube"
 	"github.com/zachthieme/home-dashboard/internal/store"
 	"github.com/zachthieme/home-dashboard/internal/unifi"
 	"github.com/zachthieme/home-dashboard/internal/web"
@@ -738,5 +742,351 @@ func TestPollUnifiStopsWithoutStoringAReadCutShort(t *testing.T) {
 			checkDevices(t, srv, "first")
 			checkLogs(t, logs)
 		})
+	})
+}
+
+// The cluster.
+
+const (
+	kubeNodesPath = "/api/v1/nodes"
+	kubePodsPath  = "/api/v1/pods"
+	kubeUsagePath = "/apis/metrics.k8s.io/v1beta1/nodes"
+	metricsPath   = "/api/v1/query"
+)
+
+// kubeNodes is a cluster with one node, pi1, ready or not.
+func kubeNodes(ready bool) sourceAnswer {
+	return ok(fmt.Sprintf(`{"items":[{"metadata":{"name":"pi1"},"status":{"conditions":[{"type":"Ready","status":"%s"}]}}]}`, kubeStatus(ready)))
+}
+
+// kubePods is one pod of the app Web, ready or not.
+func kubePods(ready bool) sourceAnswer {
+	return ok(fmt.Sprintf(`{"items":[{"metadata":{"name":"web-5d9-x1","namespace":"web","ownerReferences":[{"kind":"ReplicaSet","name":"web-5d9"}]},
+		"spec":{"nodeName":"pi1"},"status":{"phase":"Running","conditions":[{"type":"Ready","status":"%s"}]}}]}`, kubeStatus(ready)))
+}
+
+func kubeStatus(ready bool) string {
+	if ready {
+		return "True"
+	}
+	return "False"
+}
+
+var metricsAnswer = ok(`{"status":"success","data":{"resultType":"vector","result":[]}}`)
+
+// startFakeCluster starts a cluster where everything is up.
+func startFakeCluster(t *testing.T) *fakeSource {
+	t.Helper()
+	f := startFakeSource(t, false, "")
+	f.set(kubeNodesPath, kubeNodes(true))
+	f.set(kubePodsPath, kubePods(true))
+	f.set(kubeUsagePath, ok(`{"items":[]}`))
+	return f
+}
+
+// startPollCluster starts pollCluster, in the bubble, on the cluster f and the
+// metrics m, if m isn't nil, with APPS set to the app Web.
+func startPollCluster(t *testing.T, f, m *fakeSource) (*web.Server, func()) {
+	t.Helper()
+	apps, err := fleet.ParseApps("Web=web/web-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var hist *history.Client
+	if m != nil {
+		hist = history.New(m.URL)
+	}
+	c := kube.New(f.URL)
+	srv := web.New(store.New(), nil, nil, false, true, nil, "")
+	return srv, startPolling(func(ctx context.Context) { pollCluster(ctx, c, hist, apps, srv) })
+}
+
+// checkCluster checks what the page has of the cluster: whether it's ok, when
+// it was read, whether its metrics were, and whether pi1 and Web are up.
+func checkCluster(t *testing.T, srv *web.Server, start time.Time, want clusterShown) {
+	t.Helper()
+	_, c := shownData(t, srv)
+	got := clusterShown{ok: c.OK, updated: never, metricsOK: c.MetricsOK}
+	if !c.Updated.IsZero() {
+		got.updated = c.Updated.Sub(start)
+	}
+	if len(c.Nodes) == 1 {
+		got.nodeReady = c.Nodes[0].Ready
+	}
+	if len(c.Apps) == 1 {
+		got.app = c.Apps[0].Status
+	}
+	if got != want {
+		t.Errorf("the page has the cluster as %+v, want %+v", got, want)
+	}
+}
+
+// never is when the page has something as updated, if it never was.
+const never = time.Duration(-1)
+
+type clusterShown struct {
+	ok        bool
+	updated   time.Duration // after the start, or never
+	metricsOK bool
+	nodeReady bool
+	app       string
+}
+
+func TestPollClusterRechecksWhileSomethingIsDown(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		path    string
+		down    sourceAnswer
+		wantLog []string
+		// what the page has after the second read, while it's still down
+		wantDown clusterShown
+	}{
+		{
+			name:     "a failed read",
+			path:     kubeNodesPath,
+			down:     broken,
+			wantLog:  []string{"WARN the cluster is not answering err", "INFO the cluster is answering again"},
+			wantDown: clusterShown{updated: never},
+		},
+		{
+			name:     "a node that isn't ready",
+			path:     kubeNodesPath,
+			down:     kubeNodes(false),
+			wantDown: clusterShown{ok: true, updated: 30 * time.Second, nodeReady: false, app: "up"},
+		},
+		{
+			name:     "an app that isn't fully up",
+			path:     kubePodsPath,
+			down:     kubePods(false),
+			wantDown: clusterShown{ok: true, updated: 30 * time.Second, nodeReady: true, app: "down"},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := startFakeCluster(t)
+			synctest.Test(t, func(t *testing.T) {
+				logs := captureSourceLogs(t)
+				f.set(tc.path, tc.down)
+				srv, stop := startPollCluster(t, f, nil)
+				defer stop()
+				c := startSourceClock(f)
+
+				c.until(30 * time.Second)
+				checkCluster(t, srv, c.start, tc.wantDown)
+				startFakeClusterUp(f)
+				c.until(12 * time.Minute)
+				// Every 30 seconds while something is down, then every 5
+				// minutes once all is well.
+				want := []time.Duration{0, 30 * time.Second, time.Minute, 6 * time.Minute, 11 * time.Minute}
+				if got := f.readsOf(kubeNodesPath); !slices.Equal(got, want) {
+					t.Errorf("read the cluster at %v, want %v", got, want)
+				}
+				checkCluster(t, srv, c.start, clusterShown{ok: true, updated: 11 * time.Minute, nodeReady: true, app: "up"})
+				checkLogs(t, logs, tc.wantLog...)
+			})
+		})
+	}
+}
+
+// startFakeClusterUp makes everything in f up again.
+func startFakeClusterUp(f *fakeSource) {
+	f.set(kubeNodesPath, kubeNodes(true))
+	f.set(kubePodsPath, kubePods(true))
+}
+
+func TestPollClusterReadsEveryFiveMinutesWhileAllIsWell(t *testing.T) {
+	f := startFakeCluster(t)
+	synctest.Test(t, func(t *testing.T) {
+		logs := captureSourceLogs(t)
+		srv, stop := startPollCluster(t, f, nil)
+		defer stop()
+		c := startSourceClock(f)
+		c.until(10 * time.Minute)
+		want := []string{
+			"0s /api/v1/nodes /api/v1/pods /apis/metrics.k8s.io/v1beta1/nodes",
+			"5m0s /api/v1/nodes /api/v1/pods /apis/metrics.k8s.io/v1beta1/nodes",
+			"10m0s /api/v1/nodes /api/v1/pods /apis/metrics.k8s.io/v1beta1/nodes",
+		}
+		if got := f.visited(); !slices.Equal(got, want) {
+			t.Errorf("asked for %q, want %q", got, want)
+		}
+		// Without a metrics client the cluster is still read and stored.
+		checkCluster(t, srv, c.start, clusterShown{ok: true, updated: 10 * time.Minute, metricsOK: false, nodeReady: true, app: "up"})
+		checkLogs(t, logs)
+	})
+}
+
+func TestPollClusterMetricsFailingIsNotAClusterFailure(t *testing.T) {
+	f := startFakeCluster(t)
+	m := startFakeSource(t, false, "")
+	synctest.Test(t, func(t *testing.T) {
+		logs := captureSourceLogs(t)
+		m.set(metricsPath, broken)
+		srv, stop := startPollCluster(t, f, m)
+		defer stop()
+		c := startSourceClock(f, m)
+		checkCluster(t, srv, c.start, clusterShown{ok: true, updated: 0, metricsOK: false, nodeReady: true, app: "up"})
+		checkLogs(t, logs, "WARN can't read the machines' metrics err")
+
+		c.until(5 * time.Minute) // still failing: not logged again
+		checkCluster(t, srv, c.start, clusterShown{ok: true, updated: 5 * time.Minute, metricsOK: false, nodeReady: true, app: "up"})
+		checkLogs(t, logs, "WARN can't read the machines' metrics err")
+
+		m.set(metricsPath, metricsAnswer)
+		c.until(10 * time.Minute) // working again: not logged
+		checkCluster(t, srv, c.start, clusterShown{ok: true, updated: 10 * time.Minute, metricsOK: true, nodeReady: true, app: "up"})
+		checkLogs(t, logs, "WARN can't read the machines' metrics err")
+
+		m.set(metricsPath, broken)
+		c.until(15 * time.Minute) // failing after working: logged again
+		checkCluster(t, srv, c.start, clusterShown{ok: true, updated: 15 * time.Minute, metricsOK: false, nodeReady: true, app: "up"})
+		checkLogs(t, logs, "WARN can't read the machines' metrics err", "WARN can't read the machines' metrics err")
+
+		// Each read asks for the machines' metrics, 9 queries at once, and
+		// a failure doesn't shorten the wait.
+		want := []time.Duration{0, 5 * time.Minute, 10 * time.Minute, 15 * time.Minute}
+		if got := f.readsOf(kubeNodesPath); !slices.Equal(got, want) {
+			t.Errorf("read the cluster at %v, want %v", got, want)
+		}
+		for _, v := range m.visits {
+			if len(v.paths) != 9 {
+				t.Errorf("at %v asked for %d metrics, want 9", v.at, len(v.paths))
+			}
+		}
+		if got := m.readsOf(metricsPath); !slices.Equal(got, want) {
+			t.Errorf("read the metrics at %v, want %v", got, want)
+		}
+	})
+}
+
+func TestPollClusterStopsWithoutStoringAReadCutShort(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		inFlight int                                // requests held open when it's cut short
+		hold     func(f, m *fakeSource) *fakeSource // returns the one holding them
+	}{
+		{"during health", 1, func(f, _ *fakeSource) *fakeSource {
+			f.set(kubeNodesPath, held)
+			return f
+		}},
+		{"during metrics", 9, func(f, m *fakeSource) *fakeSource {
+			f.set(kubeNodesPath, kubeNodes(false)) // read, but not stored
+			m.set(metricsPath, held)
+			return m
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := startFakeCluster(t)
+			m := startFakeSource(t, false, "")
+			m.set(metricsPath, metricsAnswer)
+			synctest.Test(t, func(t *testing.T) {
+				logs := captureSourceLogs(t)
+				srv, stop := startPollCluster(t, f, m)
+				c := startSourceClock(f, m)
+
+				holding := tc.hold(f, m)
+				c.sleepUntil(5 * time.Minute)
+				for range tc.inFlight {
+					<-holding.held
+				}
+				stop()
+				checkCluster(t, srv, c.start, clusterShown{ok: true, updated: 0, metricsOK: true, nodeReady: true, app: "up"})
+				checkLogs(t, logs)
+			})
+		})
+	}
+}
+
+// Alerts.
+
+const alertsPath = "/api/v2/alerts"
+
+// firing is an Alertmanager answer with one alert, with that name.
+func firing(name string) sourceAnswer {
+	return ok(fmt.Sprintf(`[{"labels":{"alertname":%q,"severity":"warning"},"startsAt":"2000-01-01T00:00:00Z"}]`, name))
+}
+
+// startPollAlerts starts pollAlerts, in the bubble, on f. The page is told
+// that alerts are read, as run tells it.
+func startPollAlerts(f *fakeSource) (*web.Server, pollWaker, func()) {
+	c := alerts.New(f.URL)
+	srv := web.New(store.New(), nil, nil, false, false, nil, "")
+	srv.WatchAlerts("")
+	wake := newPollWaker()
+	return srv, wake, startPolling(func(ctx context.Context) { pollAlerts(ctx, c, srv, wake) })
+}
+
+func checkAlerts(t *testing.T, srv *web.Server, start time.Time, wantOK bool, wantFiring string, wantUpdated time.Duration) {
+	t.Helper()
+	a := shownAlerts(t, srv)
+	var names []string
+	for _, f := range a.Firing {
+		names = append(names, f.Name)
+	}
+	if a.OK != wantOK || !slices.Equal(names, []string{wantFiring}) || !a.Updated.Equal(start.Add(wantUpdated)) {
+		t.Errorf("the page has alerts ok=%v firing %q updated %v after the start, want ok=%v firing [%q] updated %v after",
+			a.OK, names, a.Updated.Sub(start), wantOK, wantFiring, wantUpdated)
+	}
+}
+
+func TestPollAlertsReadsEveryFiveMinutesAndSoonAfterANotification(t *testing.T) {
+	f := startFakeSource(t, false, "")
+	synctest.Test(t, func(t *testing.T) {
+		logs := captureSourceLogs(t)
+		f.set(alertsPath, firing("First"))
+		srv, wake, stop := startPollAlerts(f)
+		defer stop()
+		c := startSourceClock(f)
+		checkAlerts(t, srv, c.start, true, "First", 0)
+
+		c.until(10 * time.Second)
+		f.set(alertsPath, firing("Second"))
+		wake.poke() // as a notification does
+		c.until(11 * time.Minute)
+		// 2 seconds after the notification, then every 5 minutes from the
+		// start, as before it.
+		want := []time.Duration{0, 12 * time.Second, 5 * time.Minute, 10 * time.Minute}
+		if got := f.readsOf(alertsPath); !slices.Equal(got, want) {
+			t.Errorf("read the alerts at %v, want %v", got, want)
+		}
+		checkAlerts(t, srv, c.start, true, "Second", 10*time.Minute)
+		checkLogs(t, logs)
+	})
+}
+
+func TestPollAlertsLogsWhenAlertmanagerStopsAndStartsAnswering(t *testing.T) {
+	f := startFakeSource(t, false, "")
+	synctest.Test(t, func(t *testing.T) {
+		logs := captureSourceLogs(t)
+		f.set(alertsPath, firing("First"))
+		srv, _, stop := startPollAlerts(f)
+		defer stop()
+		c := startSourceClock(f)
+
+		f.set(alertsPath, broken)
+		c.until(10 * time.Minute)
+		checkAlerts(t, srv, c.start, false, "First", 0) // the old list, marked as stale
+		checkLogs(t, logs, "WARN Alertmanager is not answering err")
+
+		f.set(alertsPath, firing("Second"))
+		c.until(20 * time.Minute)
+		checkAlerts(t, srv, c.start, true, "Second", 20*time.Minute)
+		checkLogs(t, logs, "WARN Alertmanager is not answering err", "INFO Alertmanager is answering again")
+	})
+}
+
+func TestPollAlertsStopsWithoutStoringAReadCutShort(t *testing.T) {
+	f := startFakeSource(t, false, "")
+	synctest.Test(t, func(t *testing.T) {
+		logs := captureSourceLogs(t)
+		f.set(alertsPath, firing("First"))
+		srv, _, stop := startPollAlerts(f)
+		c := startSourceClock(f)
+
+		f.set(alertsPath, held)
+		c.sleepUntil(5 * time.Minute)
+		<-f.held
+		stop()
+		checkAlerts(t, srv, c.start, true, "First", 0)
+		checkLogs(t, logs)
 	})
 }
