@@ -69,7 +69,7 @@ make lint
 
 ## Changelog
 
-Add a line to [CHANGELOG.md](CHANGELOG.md) with every change. It follows the format of the one in written-notes:
+Add a line to [CHANGELOG.md](CHANGELOG.md) with every change. Vetinari agents write theirs to [`changelog.d/`](changelog.d/README.md) instead, and vetinari moves them in when it merges the work. It follows the format of the one in written-notes:
 
 - **One section per day,** newest first: `### Collected changes — December 29, 2026`.
 - **Groups, in this order, leaving out empty ones:** Breaking changes, New features, Improvements, Bug fixes, Security, Infrastructure, Documentation.
