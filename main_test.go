@@ -2,14 +2,29 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"log"
 	"log/slog"
+	"net/http"
+	"net/http/httptest"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"testing/synctest"
 	"time"
+
+	"github.com/zachthieme/home-dashboard/internal/alerts"
+	"github.com/zachthieme/home-dashboard/internal/fleet"
+	"github.com/zachthieme/home-dashboard/internal/history"
+	"github.com/zachthieme/home-dashboard/internal/kube"
+	"github.com/zachthieme/home-dashboard/internal/netbox"
+	"github.com/zachthieme/home-dashboard/internal/store"
+	"github.com/zachthieme/home-dashboard/internal/unifi"
+	"github.com/zachthieme/home-dashboard/internal/web"
 )
 
 // pollLogs keeps what a poll loop logs, as "LEVEL message", so a test can
@@ -285,5 +300,930 @@ func TestPollLoopReadsEarlyWhenWoken(t *testing.T) {
 				t.Errorf("read %d times, want 1", reads)
 			}
 		})
+	})
+}
+
+// The tests below run each function that uses pollLoop with its real client,
+// against a fake server. The servers start outside the synctest bubble, with
+// keep-alives off: the bubble's clock stands still while a connection is open.
+
+// A fakeSource is a source's server. It answers each path as set, and notes
+// what it was asked for.
+type fakeSource struct {
+	*httptest.Server
+	trim string // cut from the front of each path it notes
+
+	mu      sync.Mutex
+	answers map[string]sourceAnswer
+	asked   []string
+	// held gets a path when a request for it arrives that is held open until
+	// it's cut short. It's made outside the bubble, as the server is.
+	held chan string
+
+	// Used only by the test's own goroutine, in the bubble.
+	seen   int
+	visits []sourceVisit
+}
+
+type sourceAnswer struct {
+	status int
+	body   string
+	hold   bool // hold the request open until it's cut short
+}
+
+func ok(body string) sourceAnswer { return sourceAnswer{status: http.StatusOK, body: body} }
+
+var (
+	broken = sourceAnswer{status: http.StatusInternalServerError, body: `{"status":"error","error":"broken"}`}
+	held   = sourceAnswer{hold: true}
+)
+
+// A sourceVisit is what a source was asked for at one moment.
+type sourceVisit struct {
+	at    time.Duration // from the start of the test
+	paths []string
+}
+
+func (v sourceVisit) String() string { return fmt.Sprintf("%v %s", v.at, strings.Join(v.paths, " ")) }
+
+// startFakeSource starts a fake server, outside any bubble. UniFi's client
+// only takes https.
+func startFakeSource(t *testing.T, https bool, trim string) *fakeSource {
+	t.Helper()
+	f := &fakeSource{trim: trim, answers: map[string]sourceAnswer{}, held: make(chan string, 16)}
+	f.Server = httptest.NewUnstartedServer(http.HandlerFunc(f.serve))
+	f.Config.SetKeepAlivesEnabled(false)
+	f.Config.ErrorLog = log.New(io.Discard, "", 0) // not into the logs a test checks
+	if https {
+		f.StartTLS()
+	} else {
+		f.Start()
+	}
+	t.Cleanup(f.Close)
+	return f
+}
+
+func (f *fakeSource) serve(w http.ResponseWriter, r *http.Request) {
+	path := strings.TrimPrefix(r.URL.Path, f.trim)
+	f.mu.Lock()
+	f.asked = append(f.asked, path)
+	a, found := f.answers[path]
+	f.mu.Unlock()
+	switch {
+	case !found:
+		http.Error(w, "no answer set for "+path, http.StatusNotFound)
+	case a.hold:
+		f.held <- path
+		<-r.Context().Done()
+	default:
+		w.WriteHeader(a.status)
+		_, _ = io.WriteString(w, a.body)
+	}
+}
+
+// set answers path so from now on.
+func (f *fakeSource) set(path string, a sourceAnswer) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.answers[path] = a
+}
+
+// note records what f has been asked for since it was last noted, as asked at.
+func (f *fakeSource) note(at time.Duration) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if len(f.asked) > f.seen {
+		f.visits = append(f.visits, sourceVisit{at, slices.Clone(f.asked[f.seen:])})
+		f.seen = len(f.asked)
+	}
+}
+
+// visited is what f was asked for, and when, as "5m0s /a /b".
+func (f *fakeSource) visited() []string {
+	var out []string
+	for _, v := range f.visits {
+		out = append(out, v.String())
+	}
+	return out
+}
+
+// readsOf is when f was asked for path.
+func (f *fakeSource) readsOf(path string) []time.Duration {
+	var out []time.Duration
+	for _, v := range f.visits {
+		if slices.Contains(v.paths, path) {
+			out = append(out, v.at)
+		}
+	}
+	return out
+}
+
+// A sourceClock moves a bubble's clock on a second at a time, noting when
+// each fake source is asked for something. Reads in these tests take no time
+// on it, so they land on whole seconds.
+type sourceClock struct {
+	start time.Time
+	fakes []*fakeSource
+}
+
+func startSourceClock(fakes ...*fakeSource) *sourceClock {
+	c := &sourceClock{start: time.Now(), fakes: fakes}
+	c.until(0)
+	return c
+}
+
+// until moves the clock on to d from the start, once every read due by then
+// is done.
+func (c *sourceClock) until(d time.Duration) {
+	for {
+		synctest.Wait()
+		now := time.Since(c.start)
+		for _, f := range c.fakes {
+			f.note(now)
+		}
+		if now >= d {
+			return
+		}
+		time.Sleep(time.Second)
+	}
+}
+
+// sleepUntil moves the clock on to d from the start without waiting for the
+// reads, for a test that holds a request open: synctest.Wait would wait for it.
+func (c *sourceClock) sleepUntil(d time.Duration) {
+	time.Sleep(time.Until(c.start.Add(d)))
+}
+
+// sourceLogs keeps what the default logger is given, as "LEVEL message", with
+// each attribute's key=value, or only the key for an error, whose text names
+// a fake server's port.
+type sourceLogs struct {
+	mu    sync.Mutex
+	lines []string
+}
+
+func (l *sourceLogs) Enabled(_ context.Context, level slog.Level) bool {
+	return level >= slog.LevelInfo
+}
+func (l *sourceLogs) WithAttrs([]slog.Attr) slog.Handler { return l }
+func (l *sourceLogs) WithGroup(string) slog.Handler      { return l }
+func (l *sourceLogs) Handle(_ context.Context, r slog.Record) error {
+	line := r.Level.String() + " " + r.Message
+	r.Attrs(func(a slog.Attr) bool {
+		if a.Key == "err" {
+			line += " err"
+		} else {
+			line += fmt.Sprintf(" %s=%v", a.Key, a.Value)
+		}
+		return true
+	})
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.lines = append(l.lines, line)
+	return nil
+}
+
+func (l *sourceLogs) got() []string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return slices.Clone(l.lines)
+}
+
+// captureSourceLogs replaces the default logger until the test ends. Tests
+// that use it can't run in parallel.
+func captureSourceLogs(t *testing.T) *sourceLogs {
+	t.Helper()
+	l := &sourceLogs{}
+	old := slog.Default()
+	slog.SetDefault(slog.New(l))
+	t.Cleanup(func() { slog.SetDefault(old) })
+	return l
+}
+
+func checkLogs(t *testing.T, logs *sourceLogs, want ...string) {
+	t.Helper()
+	if got := logs.got(); !slices.Equal(got, want) {
+		t.Errorf("logged %q, want %q", got, want)
+	}
+}
+
+// startPolling runs poll in the bubble until the returned stop is called,
+// which returns once poll has.
+func startPolling(poll func(ctx context.Context)) (stop func()) {
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		poll(ctx)
+	}()
+	return func() {
+		cancel()
+		<-done
+	}
+}
+
+// What the page is given, read the way the page reads it.
+
+func shownData(t *testing.T, srv *web.Server) (gw web.Gateway, cluster web.Cluster) {
+	t.Helper()
+	var got struct {
+		Gateway web.Gateway `json:"gateway"`
+		Cluster web.Cluster `json:"cluster"`
+	}
+	shownJSON(t, srv, "/api/data?range=1h", &got)
+	return got.Gateway, got.Cluster
+}
+
+func shownAlerts(t *testing.T, srv *web.Server) web.Alerts {
+	t.Helper()
+	var got struct {
+		Alerts web.Alerts `json:"alerts"`
+	}
+	shownJSON(t, srv, "/api/header", &got)
+	return got.Alerts
+}
+
+func shownJSON(t *testing.T, srv *web.Server, target string, into any) {
+	t.Helper()
+	rec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, target, nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("%s answered %d: %s", target, rec.Code, rec.Body)
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), into); err != nil {
+		t.Fatalf("%s: %v", target, err)
+	}
+}
+
+func shownMetrics(t *testing.T, srv *web.Server) string {
+	t.Helper()
+	rec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/metrics", nil))
+	return rec.Body.String()
+}
+
+// UniFi.
+
+const (
+	unifiHealthPath  = "/stat/health"
+	unifiDevicesPath = "/stat/device"
+)
+
+// unifiHealth is a health answer with rx bytes a second, so a test can tell
+// one reading from another.
+func unifiHealth(rx int) sourceAnswer {
+	return ok(fmt.Sprintf(`{"data":[{"subsystem":"wan","rx_bytes-r":%d,"tx_bytes-r":50,"gw_system-stats":{"cpu":"12","mem":"34"}},{"subsystem":"lan","num_user":3}]}`, rx))
+}
+
+// unifiDevices is a devices answer with one switch, with that name.
+func unifiDevices(name string) sourceAnswer {
+	return ok(fmt.Sprintf(`{"data":[{"name":%q,"mac":"aa:bb","type":"usw","model":"USW","version":"7","state":1,"uptime":60,"adopted":true}]}`, name))
+}
+
+func startFakeUnifi(t *testing.T) *fakeSource {
+	t.Helper()
+	return startFakeSource(t, true, "/proxy/network/api/s/default")
+}
+
+// startPollUnifi starts pollUnifi, in the bubble, on f.
+func startPollUnifi(t *testing.T, f *fakeSource) (*web.Server, func()) {
+	t.Helper()
+	c, err := unifi.New(f.URL, "default", "key", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := web.New(store.New(), nil, nil, true, false, nil, "")
+	return srv, startPolling(func(ctx context.Context) { pollUnifi(ctx, c, srv) })
+}
+
+func checkGateway(t *testing.T, srv *web.Server, wantOK bool, wantRx float64, wantUpdated time.Duration, start time.Time) {
+	t.Helper()
+	gw, _ := shownData(t, srv)
+	if gw.OK != wantOK || gw.Rx != wantRx || !gw.Updated.Equal(start.Add(wantUpdated)) {
+		t.Errorf("gateway is ok=%v rx=%v updated %v after the start, want ok=%v rx=%v updated %v after",
+			gw.OK, gw.Rx, gw.Updated.Sub(start), wantOK, wantRx, wantUpdated)
+	}
+}
+
+// checkDevices checks which switch /metrics names, or that it has no device
+// metrics for "".
+func checkDevices(t *testing.T, srv *web.Server, want string) {
+	t.Helper()
+	m := shownMetrics(t, srv)
+	var got []string
+	for line := range strings.Lines(m) {
+		if rest, found := strings.CutPrefix(line, `unifi_device_connected{name="`); found {
+			name, _, _ := strings.Cut(rest, `"`)
+			got = append(got, name)
+		}
+	}
+	switch {
+	case want == "" && strings.Contains(m, "unifi_device"):
+		t.Errorf("/metrics has device metrics, want none:\n%s", m)
+	case want != "" && !slices.Equal(got, []string{want}):
+		t.Errorf("/metrics has devices %q, want [%q]", got, want)
+	}
+}
+
+func TestPollUnifiReadsHealthThenDevicesEveryFiveMinutes(t *testing.T) {
+	f := startFakeUnifi(t)
+	synctest.Test(t, func(t *testing.T) {
+		logs := captureSourceLogs(t)
+		f.set(unifiHealthPath, unifiHealth(100))
+		f.set(unifiDevicesPath, unifiDevices("first"))
+		srv, stop := startPollUnifi(t, f)
+		defer stop()
+		c := startSourceClock(f)
+		checkGateway(t, srv, true, 800, 0, c.start)
+		checkDevices(t, srv, "first")
+
+		f.set(unifiHealthPath, unifiHealth(200))
+		f.set(unifiDevicesPath, unifiDevices("second"))
+		c.until(10 * time.Minute)
+		want := []string{"0s /stat/health /stat/device", "5m0s /stat/health /stat/device", "10m0s /stat/health /stat/device"}
+		if got := f.visited(); !slices.Equal(got, want) {
+			t.Errorf("asked for %q, want %q", got, want)
+		}
+		checkGateway(t, srv, true, 1600, 10*time.Minute, c.start)
+		checkDevices(t, srv, "second")
+		checkLogs(t, logs)
+	})
+}
+
+func TestPollUnifiWhenHealthFails(t *testing.T) {
+	f := startFakeUnifi(t)
+	synctest.Test(t, func(t *testing.T) {
+		logs := captureSourceLogs(t)
+		f.set(unifiHealthPath, unifiHealth(100))
+		f.set(unifiDevicesPath, unifiDevices("first"))
+		srv, stop := startPollUnifi(t, f)
+		defer stop()
+		c := startSourceClock(f) // a read that worked, so the failure shows
+
+		f.set(unifiHealthPath, broken)
+		c.until(10 * time.Minute)
+		want := []string{"0s /stat/health /stat/device", "5m0s /stat/health", "10m0s /stat/health"}
+		if got := f.visited(); !slices.Equal(got, want) {
+			t.Errorf("asked for %q, want %q: devices aren't asked for once health fails", got, want)
+		}
+		checkGateway(t, srv, false, 800, 0, c.start) // the old numbers, marked as stale
+		checkDevices(t, srv, "")
+		checkLogs(t, logs, "WARN UniFi is not answering err")
+
+		f.set(unifiHealthPath, unifiHealth(200))
+		c.until(15 * time.Minute)
+		checkGateway(t, srv, true, 1600, 15*time.Minute, c.start)
+		checkDevices(t, srv, "first")
+		checkLogs(t, logs, "WARN UniFi is not answering err", "INFO UniFi is answering again")
+	})
+}
+
+func TestPollUnifiWhenOnlyDevicesFail(t *testing.T) {
+	f := startFakeUnifi(t)
+	synctest.Test(t, func(t *testing.T) {
+		logs := captureSourceLogs(t)
+		f.set(unifiHealthPath, unifiHealth(100))
+		f.set(unifiDevicesPath, unifiDevices("first"))
+		srv, stop := startPollUnifi(t, f)
+		defer stop()
+		c := startSourceClock(f)
+
+		f.set(unifiHealthPath, unifiHealth(200))
+		f.set(unifiDevicesPath, broken)
+		c.until(10 * time.Minute)
+		want := []string{"0s /stat/health /stat/device", "5m0s /stat/health /stat/device", "10m0s /stat/health /stat/device"}
+		if got := f.visited(); !slices.Equal(got, want) {
+			t.Errorf("asked for %q, want %q", got, want)
+		}
+		checkGateway(t, srv, true, 1600, 10*time.Minute, c.start)
+		checkDevices(t, srv, "")
+		checkLogs(t, logs, "WARN UniFi is not answering err")
+
+		f.set(unifiDevicesPath, unifiDevices("second"))
+		c.until(15 * time.Minute)
+		checkDevices(t, srv, "second")
+		checkLogs(t, logs, "WARN UniFi is not answering err", "INFO UniFi is answering again")
+	})
+}
+
+func TestPollUnifiStopsWithoutStoringAReadCutShort(t *testing.T) {
+	t.Run("during health", func(t *testing.T) {
+		f := startFakeUnifi(t)
+		synctest.Test(t, func(t *testing.T) {
+			logs := captureSourceLogs(t)
+			f.set(unifiHealthPath, unifiHealth(100))
+			f.set(unifiDevicesPath, unifiDevices("first"))
+			srv, stop := startPollUnifi(t, f)
+			c := startSourceClock(f)
+
+			f.set(unifiHealthPath, held)
+			c.sleepUntil(5 * time.Minute) // exactly when the next read is due
+			<-f.held
+			stop()
+			checkGateway(t, srv, true, 800, 0, c.start)
+			checkDevices(t, srv, "first")
+			checkLogs(t, logs)
+		})
+	})
+	t.Run("during devices", func(t *testing.T) {
+		f := startFakeUnifi(t)
+		synctest.Test(t, func(t *testing.T) {
+			logs := captureSourceLogs(t)
+			f.set(unifiHealthPath, unifiHealth(100))
+			f.set(unifiDevicesPath, unifiDevices("first"))
+			srv, stop := startPollUnifi(t, f)
+			c := startSourceClock(f)
+
+			f.set(unifiHealthPath, unifiHealth(200))
+			f.set(unifiDevicesPath, held)
+			c.sleepUntil(5 * time.Minute)
+			<-f.held
+			stop()
+			// Health was stored before devices were asked for.
+			checkGateway(t, srv, true, 1600, 5*time.Minute, c.start)
+			checkDevices(t, srv, "first")
+			checkLogs(t, logs)
+		})
+	})
+}
+
+// The cluster.
+
+const (
+	kubeNodesPath = "/api/v1/nodes"
+	kubePodsPath  = "/api/v1/pods"
+	kubeUsagePath = "/apis/metrics.k8s.io/v1beta1/nodes"
+	metricsPath   = "/api/v1/query"
+)
+
+// kubeNodes is a cluster with one node, pi1, ready or not.
+func kubeNodes(ready bool) sourceAnswer {
+	return ok(fmt.Sprintf(`{"items":[{"metadata":{"name":"pi1"},"status":{"conditions":[{"type":"Ready","status":"%s"}]}}]}`, kubeStatus(ready)))
+}
+
+// kubePods is one pod of the app Web, ready or not.
+func kubePods(ready bool) sourceAnswer {
+	return ok(fmt.Sprintf(`{"items":[{"metadata":{"name":"web-5d9-x1","namespace":"web","ownerReferences":[{"kind":"ReplicaSet","name":"web-5d9"}]},
+		"spec":{"nodeName":"pi1"},"status":{"phase":"Running","conditions":[{"type":"Ready","status":"%s"}]}}]}`, kubeStatus(ready)))
+}
+
+func kubeStatus(ready bool) string {
+	if ready {
+		return "True"
+	}
+	return "False"
+}
+
+var metricsAnswer = ok(`{"status":"success","data":{"resultType":"vector","result":[]}}`)
+
+// startFakeCluster starts a cluster where everything is up.
+func startFakeCluster(t *testing.T) *fakeSource {
+	t.Helper()
+	f := startFakeSource(t, false, "")
+	f.set(kubeNodesPath, kubeNodes(true))
+	f.set(kubePodsPath, kubePods(true))
+	f.set(kubeUsagePath, ok(`{"items":[]}`))
+	return f
+}
+
+// startPollCluster starts pollCluster, in the bubble, on the cluster f and the
+// metrics m, if m isn't nil, with APPS set to the app Web.
+func startPollCluster(t *testing.T, f, m *fakeSource) (*web.Server, func()) {
+	t.Helper()
+	apps, err := fleet.ParseApps("Web=web/web-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var hist *history.Client
+	if m != nil {
+		hist = history.New(m.URL)
+	}
+	c := kube.New(f.URL)
+	srv := web.New(store.New(), nil, nil, false, true, nil, "")
+	return srv, startPolling(func(ctx context.Context) { pollCluster(ctx, c, hist, apps, srv) })
+}
+
+// checkCluster checks what the page has of the cluster: whether it's ok, when
+// it was read, whether its metrics were, and whether pi1 and Web are up.
+func checkCluster(t *testing.T, srv *web.Server, start time.Time, want clusterShown) {
+	t.Helper()
+	_, c := shownData(t, srv)
+	got := clusterShown{ok: c.OK, updated: never, metricsOK: c.MetricsOK}
+	if !c.Updated.IsZero() {
+		got.updated = c.Updated.Sub(start)
+	}
+	if len(c.Nodes) == 1 {
+		got.nodeReady = c.Nodes[0].Ready
+	}
+	if len(c.Apps) == 1 {
+		got.app = c.Apps[0].Status
+	}
+	if got != want {
+		t.Errorf("the page has the cluster as %v, want %v", got, want)
+	}
+}
+
+func (c clusterShown) String() string {
+	updated := "never"
+	if c.updated != never {
+		updated = c.updated.String() + " after the start"
+	}
+	return fmt.Sprintf("{ok=%v updated %s, metrics ok=%v, pi1 ready=%v, Web %q}", c.ok, updated, c.metricsOK, c.nodeReady, c.app)
+}
+
+// never is when the page has something as updated, if it never was.
+const never = time.Duration(-1)
+
+type clusterShown struct {
+	ok        bool
+	updated   time.Duration // after the start, or never
+	metricsOK bool
+	nodeReady bool
+	app       string
+}
+
+func TestPollClusterRechecksWhileSomethingIsDown(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		path    string
+		down    sourceAnswer
+		wantLog []string
+		// what the page has after the second read, while it's still down
+		wantDown clusterShown
+	}{
+		{
+			name:     "a failed read",
+			path:     kubeNodesPath,
+			down:     broken,
+			wantLog:  []string{"WARN the cluster is not answering err", "INFO the cluster is answering again"},
+			wantDown: clusterShown{updated: never},
+		},
+		{
+			name:     "a node that isn't ready",
+			path:     kubeNodesPath,
+			down:     kubeNodes(false),
+			wantDown: clusterShown{ok: true, updated: 30 * time.Second, nodeReady: false, app: "up"},
+		},
+		{
+			name:     "an app that isn't fully up",
+			path:     kubePodsPath,
+			down:     kubePods(false),
+			wantDown: clusterShown{ok: true, updated: 30 * time.Second, nodeReady: true, app: "down"},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := startFakeCluster(t)
+			synctest.Test(t, func(t *testing.T) {
+				logs := captureSourceLogs(t)
+				f.set(tc.path, tc.down)
+				srv, stop := startPollCluster(t, f, nil)
+				defer stop()
+				c := startSourceClock(f)
+
+				c.until(30 * time.Second)
+				checkCluster(t, srv, c.start, tc.wantDown)
+				startFakeClusterUp(f)
+				c.until(12 * time.Minute)
+				// Every 30 seconds while something is down, then every 5
+				// minutes once all is well.
+				want := []time.Duration{0, 30 * time.Second, time.Minute, 6 * time.Minute, 11 * time.Minute}
+				if got := f.readsOf(kubeNodesPath); !slices.Equal(got, want) {
+					t.Errorf("read the cluster at %v, want %v", got, want)
+				}
+				checkCluster(t, srv, c.start, clusterShown{ok: true, updated: 11 * time.Minute, nodeReady: true, app: "up"})
+				checkLogs(t, logs, tc.wantLog...)
+			})
+		})
+	}
+}
+
+// startFakeClusterUp makes everything in f up again.
+func startFakeClusterUp(f *fakeSource) {
+	f.set(kubeNodesPath, kubeNodes(true))
+	f.set(kubePodsPath, kubePods(true))
+}
+
+func TestPollClusterReadsEveryFiveMinutesWhileAllIsWell(t *testing.T) {
+	f := startFakeCluster(t)
+	synctest.Test(t, func(t *testing.T) {
+		logs := captureSourceLogs(t)
+		srv, stop := startPollCluster(t, f, nil)
+		defer stop()
+		c := startSourceClock(f)
+		c.until(10 * time.Minute)
+		want := []string{
+			"0s /api/v1/nodes /api/v1/pods /apis/metrics.k8s.io/v1beta1/nodes",
+			"5m0s /api/v1/nodes /api/v1/pods /apis/metrics.k8s.io/v1beta1/nodes",
+			"10m0s /api/v1/nodes /api/v1/pods /apis/metrics.k8s.io/v1beta1/nodes",
+		}
+		if got := f.visited(); !slices.Equal(got, want) {
+			t.Errorf("asked for %q, want %q", got, want)
+		}
+		// Without a metrics client the cluster is still read and stored.
+		checkCluster(t, srv, c.start, clusterShown{ok: true, updated: 10 * time.Minute, metricsOK: false, nodeReady: true, app: "up"})
+		checkLogs(t, logs)
+	})
+}
+
+func TestPollClusterMetricsFailingIsNotAClusterFailure(t *testing.T) {
+	f := startFakeCluster(t)
+	m := startFakeSource(t, false, "")
+	synctest.Test(t, func(t *testing.T) {
+		logs := captureSourceLogs(t)
+		m.set(metricsPath, broken)
+		srv, stop := startPollCluster(t, f, m)
+		defer stop()
+		c := startSourceClock(f, m)
+		checkCluster(t, srv, c.start, clusterShown{ok: true, updated: 0, metricsOK: false, nodeReady: true, app: "up"})
+		checkLogs(t, logs, "WARN can't read the machines' metrics err")
+
+		c.until(5 * time.Minute) // still failing: not logged again
+		checkCluster(t, srv, c.start, clusterShown{ok: true, updated: 5 * time.Minute, metricsOK: false, nodeReady: true, app: "up"})
+		checkLogs(t, logs, "WARN can't read the machines' metrics err")
+
+		m.set(metricsPath, metricsAnswer)
+		c.until(10 * time.Minute) // working again: not logged
+		checkCluster(t, srv, c.start, clusterShown{ok: true, updated: 10 * time.Minute, metricsOK: true, nodeReady: true, app: "up"})
+		checkLogs(t, logs, "WARN can't read the machines' metrics err")
+
+		m.set(metricsPath, broken)
+		c.until(15 * time.Minute) // failing after working: logged again
+		checkCluster(t, srv, c.start, clusterShown{ok: true, updated: 15 * time.Minute, metricsOK: false, nodeReady: true, app: "up"})
+		checkLogs(t, logs, "WARN can't read the machines' metrics err", "WARN can't read the machines' metrics err")
+
+		// Each read asks for the machines' metrics, 9 queries at once, and
+		// a failure doesn't shorten the wait.
+		want := []time.Duration{0, 5 * time.Minute, 10 * time.Minute, 15 * time.Minute}
+		if got := f.readsOf(kubeNodesPath); !slices.Equal(got, want) {
+			t.Errorf("read the cluster at %v, want %v", got, want)
+		}
+		for _, v := range m.visits {
+			if len(v.paths) != 9 {
+				t.Errorf("at %v asked for %d metrics, want 9", v.at, len(v.paths))
+			}
+		}
+		if got := m.readsOf(metricsPath); !slices.Equal(got, want) {
+			t.Errorf("read the metrics at %v, want %v", got, want)
+		}
+	})
+}
+
+func TestPollClusterStopsWithoutStoringAReadCutShort(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		inFlight int                                // requests held open when it's cut short
+		hold     func(f, m *fakeSource) *fakeSource // returns the one holding them
+	}{
+		{"during health", 1, func(f, _ *fakeSource) *fakeSource {
+			f.set(kubeNodesPath, held)
+			return f
+		}},
+		{"during metrics", 9, func(f, m *fakeSource) *fakeSource {
+			f.set(kubeNodesPath, kubeNodes(false)) // read, but not stored
+			m.set(metricsPath, held)
+			return m
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := startFakeCluster(t)
+			m := startFakeSource(t, false, "")
+			m.set(metricsPath, metricsAnswer)
+			synctest.Test(t, func(t *testing.T) {
+				logs := captureSourceLogs(t)
+				srv, stop := startPollCluster(t, f, m)
+				c := startSourceClock(f, m)
+
+				holding := tc.hold(f, m)
+				c.sleepUntil(5 * time.Minute)
+				for range tc.inFlight {
+					<-holding.held
+				}
+				stop()
+				checkCluster(t, srv, c.start, clusterShown{ok: true, updated: 0, metricsOK: true, nodeReady: true, app: "up"})
+				checkLogs(t, logs)
+			})
+		})
+	}
+}
+
+// Alerts.
+
+const alertsPath = "/api/v2/alerts"
+
+// firing is an Alertmanager answer with one alert, with that name.
+func firing(name string) sourceAnswer {
+	return ok(fmt.Sprintf(`[{"labels":{"alertname":%q,"severity":"warning"},"startsAt":"2000-01-01T00:00:00Z"}]`, name))
+}
+
+// startPollAlerts starts pollAlerts, in the bubble, on f. The page is told
+// that alerts are read, as run tells it.
+func startPollAlerts(f *fakeSource) (*web.Server, pollWaker, func()) {
+	c := alerts.New(f.URL)
+	srv := web.New(store.New(), nil, nil, false, false, nil, "")
+	srv.WatchAlerts("")
+	wake := newPollWaker()
+	return srv, wake, startPolling(func(ctx context.Context) { pollAlerts(ctx, c, srv, wake) })
+}
+
+func checkAlerts(t *testing.T, srv *web.Server, start time.Time, wantOK bool, wantFiring string, wantUpdated time.Duration) {
+	t.Helper()
+	a := shownAlerts(t, srv)
+	var names []string
+	for _, f := range a.Firing {
+		names = append(names, f.Name)
+	}
+	if a.OK != wantOK || !slices.Equal(names, []string{wantFiring}) || !a.Updated.Equal(start.Add(wantUpdated)) {
+		t.Errorf("the page has alerts ok=%v firing %q updated %v after the start, want ok=%v firing [%q] updated %v after",
+			a.OK, names, a.Updated.Sub(start), wantOK, wantFiring, wantUpdated)
+	}
+}
+
+func TestPollAlertsReadsEveryFiveMinutesAndSoonAfterANotification(t *testing.T) {
+	f := startFakeSource(t, false, "")
+	synctest.Test(t, func(t *testing.T) {
+		logs := captureSourceLogs(t)
+		f.set(alertsPath, firing("First"))
+		srv, wake, stop := startPollAlerts(f)
+		defer stop()
+		c := startSourceClock(f)
+		checkAlerts(t, srv, c.start, true, "First", 0)
+
+		c.until(10 * time.Second)
+		f.set(alertsPath, firing("Second"))
+		wake.poke() // as a notification does
+		c.until(11 * time.Minute)
+		// 2 seconds after the notification, then every 5 minutes from the
+		// start, as before it.
+		want := []time.Duration{0, 12 * time.Second, 5 * time.Minute, 10 * time.Minute}
+		if got := f.readsOf(alertsPath); !slices.Equal(got, want) {
+			t.Errorf("read the alerts at %v, want %v", got, want)
+		}
+		checkAlerts(t, srv, c.start, true, "Second", 10*time.Minute)
+		checkLogs(t, logs)
+	})
+}
+
+func TestPollAlertsLogsWhenAlertmanagerStopsAndStartsAnswering(t *testing.T) {
+	f := startFakeSource(t, false, "")
+	synctest.Test(t, func(t *testing.T) {
+		logs := captureSourceLogs(t)
+		f.set(alertsPath, firing("First"))
+		srv, _, stop := startPollAlerts(f)
+		defer stop()
+		c := startSourceClock(f)
+
+		f.set(alertsPath, broken)
+		c.until(10 * time.Minute)
+		checkAlerts(t, srv, c.start, false, "First", 0) // the old list, marked as stale
+		checkLogs(t, logs, "WARN Alertmanager is not answering err")
+
+		f.set(alertsPath, firing("Second"))
+		c.until(20 * time.Minute)
+		checkAlerts(t, srv, c.start, true, "Second", 20*time.Minute)
+		checkLogs(t, logs, "WARN Alertmanager is not answering err", "INFO Alertmanager is answering again")
+	})
+}
+
+func TestPollAlertsStopsWithoutStoringAReadCutShort(t *testing.T) {
+	f := startFakeSource(t, false, "")
+	synctest.Test(t, func(t *testing.T) {
+		logs := captureSourceLogs(t)
+		f.set(alertsPath, firing("First"))
+		srv, _, stop := startPollAlerts(f)
+		c := startSourceClock(f)
+
+		f.set(alertsPath, held)
+		c.sleepUntil(5 * time.Minute)
+		<-f.held
+		stop()
+		checkAlerts(t, srv, c.start, true, "First", 0)
+		checkLogs(t, logs)
+	})
+}
+
+// The tray.
+
+const trayPath = "/api/dcim/device-bays/"
+
+// trayBays is NetBox's answer for a tray with pi1 in its first bay, and
+// whatever's given in its second.
+func trayBays(second string) sourceAnswer {
+	return ok(fmt.Sprintf(`{"results":[{"name":"Bay 1","installed_device":{"name":"pi1"}},{"name":"Bay 2","installed_device":{"name":%q}}]}`, second))
+}
+
+// startPollTray starts pollTray, in the bubble, on f. The page is told that
+// the tray is read, as run tells it.
+func startPollTray(f *fakeSource) (*web.Server, func()) {
+	nb := netbox.New(f.URL, "", "")
+	srv := web.New(store.New(), nil, nil, false, true, nil, "")
+	srv.WatchTray()
+	return srv, startPolling(func(ctx context.Context) { pollTray(ctx, nb, "Pi tray", srv) })
+}
+
+func checkTray(t *testing.T, srv *web.Server, start time.Time, wantOK bool, wantSecond string, wantUpdated time.Duration) {
+	t.Helper()
+	_, c := shownData(t, srv)
+	tr := c.Tray
+	want := []netbox.Slot{{Number: 1, Device: "pi1"}, {Number: 2, Device: wantSecond}}
+	if tr.OK != wantOK || !slices.Equal(tr.Slots, want) || !tr.Updated.Equal(start.Add(wantUpdated)) {
+		t.Errorf("the page has the tray ok=%v slots %v updated %v after the start, want ok=%v slots %v updated %v after",
+			tr.OK, tr.Slots, tr.Updated.Sub(start), wantOK, want, wantUpdated)
+	}
+}
+
+func TestPollTrayReadsNetBoxEveryFiveMinutes(t *testing.T) {
+	f := startFakeSource(t, false, "")
+	synctest.Test(t, func(t *testing.T) {
+		logs := captureSourceLogs(t)
+		f.set(trayPath, trayBays("pi2"))
+		srv, stop := startPollTray(f)
+		defer stop()
+		c := startSourceClock(f)
+		checkTray(t, srv, c.start, true, "pi2", 0)
+
+		f.set(trayPath, broken)
+		c.until(10 * time.Minute)
+		checkTray(t, srv, c.start, false, "pi2", 0) // the last layout, marked as stale
+		checkLogs(t, logs, "WARN can't read NetBox err")
+
+		f.set(trayPath, trayBays("pi3"))
+		c.until(15 * time.Minute)
+		want := []time.Duration{0, 5 * time.Minute, 10 * time.Minute, 15 * time.Minute}
+		if got := f.readsOf(trayPath); !slices.Equal(got, want) {
+			t.Errorf("read the tray at %v, want %v", got, want)
+		}
+		checkTray(t, srv, c.start, true, "pi3", 15*time.Minute)
+		checkLogs(t, logs, "WARN can't read NetBox err", "INFO reading NetBox again")
+	})
+}
+
+func TestPollTrayStopsWithoutStoringAReadCutShort(t *testing.T) {
+	f := startFakeSource(t, false, "")
+	synctest.Test(t, func(t *testing.T) {
+		logs := captureSourceLogs(t)
+		f.set(trayPath, trayBays("pi2"))
+		srv, stop := startPollTray(f)
+		c := startSourceClock(f)
+
+		f.set(trayPath, held)
+		c.sleepUntil(5 * time.Minute)
+		<-f.held
+		stop()
+		checkTray(t, srv, c.start, true, "pi2", 0)
+		checkLogs(t, logs)
+	})
+}
+
+// poll and pollGitHub take the read as a function.
+
+// scriptedReads is a read that returns each of results in turn, then nil,
+// noting when it's called.
+type scriptedReads struct {
+	start   time.Time
+	results []error
+	at      []time.Duration
+}
+
+func (s *scriptedReads) read() error {
+	s.at = append(s.at, time.Since(s.start))
+	if len(s.results) == 0 {
+		return nil
+	}
+	err := s.results[0]
+	s.results = s.results[1:]
+	return err
+}
+
+func TestPollLogsWhatItCantRead(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		logs := captureSourceLogs(t)
+		down := errors.New("down")
+		s := &scriptedReads{start: time.Now(), results: []error{nil, down, down, nil, nil}}
+		stop := startPolling(func(ctx context.Context) { poll(ctx, "the thing", 3*time.Minute, s.read) })
+		time.Sleep(14 * time.Minute)
+		synctest.Wait()
+		stop()
+		want := []time.Duration{0, 3 * time.Minute, 6 * time.Minute, 9 * time.Minute, 12 * time.Minute}
+		if !slices.Equal(s.at, want) {
+			t.Errorf("read at %v, want %v", s.at, want)
+		}
+		checkLogs(t, logs, "WARN can't read the thing err", "INFO reading the thing again")
+	})
+}
+
+func TestPollGitHubReadsEveryFiveMinutesAndLogsWhat(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		logs := captureSourceLogs(t)
+		down := errors.New("down")
+		s := &scriptedReads{start: time.Now(), results: []error{nil, down, down, nil, nil}}
+		stop := startPolling(func(ctx context.Context) { pollGitHub(ctx, "runbooks", s.read) })
+		time.Sleep(24 * time.Minute)
+		synctest.Wait()
+		stop()
+		want := []time.Duration{0, 5 * time.Minute, 10 * time.Minute, 15 * time.Minute, 20 * time.Minute}
+		if !slices.Equal(s.at, want) {
+			t.Errorf("read at %v, want %v", s.at, want)
+		}
+		checkLogs(t, logs, "WARN can't read from GitHub err", "INFO reading from GitHub again what=runbooks")
 	})
 }
