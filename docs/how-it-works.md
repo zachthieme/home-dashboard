@@ -1,0 +1,140 @@
+# How it works
+
+Why the page shows what it does: where each part gets its data, how it behaves, and what happens when a source can't be read. How to turn each part on is in [the settings](settings.md).
+
+## No login
+
+The page, its Setup tab and its Runbooks page have no login. Anyone who can open the dashboard can see everything on it and read the runbooks. How the Setup tab guards an install is in [Who can start an install](#who-can-start-an-install).
+
+## Where the data comes from
+
+| Data | Source |
+|---|---|
+| Up/down, latency, failed checks | The dashboard connects to three public servers every minute. This needs nothing from UniFi. |
+| Traffic, gateway CPU and memory, clients, last speed test, each UniFi device's state and firmware | The UDM's Network app, every 5 minutes, using an API key. See [the UniFi API](#the-unifi-api). |
+| Which nodes are up, and how the apps are doing | The Kubernetes API, read-only, every 5 minutes, or every 30 seconds while something is down |
+| Temperature, CPU, memory, disk and uptime of each machine; memory by app; failed jobs | VictoriaMetrics ([`METRICS_URL`](settings.md#charts)), every 5 minutes, from node-exporter, cAdvisor and kube-state-metrics. Without them, CPU and memory come from metrics-server and the rest is left out. |
+| Which slot each machine is in | NetBox, every 5 minutes: the bays of the device named in [`NETBOX_TRAY`](settings.md#netbox-and-the-tray) |
+| Firing alerts | Alertmanager's API, every 5 minutes. ntfy gets them straight from Alertmanager. |
+| Open issues | GitHub's API, every 5 minutes, using a token for private repos |
+| Contribution graph | The public GitHub profile page, every 5 minutes. The API leaves out private work in repos the token can't see. |
+| Runbooks | GitHub's API every 5 minutes, or a folder on every visit. See [the Runbooks page](#runbooks-page). |
+| Charts | VictoriaMetrics ([`METRICS_URL`](settings.md#charts)), from [the metrics this dashboard publishes](#metrics) |
+
+## Outage
+
+The page shows an outage when every server fails twice in a row (about 2 minutes) while the gateway still answers. If the gateway doesn't answer either, the page says "Can't tell", because the fault is inside the network.
+
+## Alerts
+
+A bell at the left of the links bar shows how many alerts are firing: red if any is critical, amber otherwise. Clicking it opens the list.
+
+Silenced and inhibited alerts are left out, and so are Watchdog and InfoInhibitor, which fire on purpose.
+
+With an ntfy topic set, the bell also lists the topic's last 12 hours of notifications: Alertmanager's, and anything else sent there, like UniFi alarms. A new notification refreshes the firing list at once.
+
+## Open issues
+
+Each repo gets its own section. "Next" lists issues labelled `next` or in a milestone with a due date. Without any, it lists the newest.
+
+## The tray
+
+The cluster is drawn as the tray it sits in. A machine is matched to its slot by name, so a node must have the same name in NetBox.
+
+A node that NetBox doesn't have in the tray is listed beside it as "Not in the tray".
+
+A machine outside the cluster shows its temperature if VictoriaMetrics collects node-exporter from it.
+
+## Needs attention
+
+A strip that shows only when something is wrong:
+
+- a node that stopped answering, and what ran on it
+- an app that isn't fully up
+- a pod that can't start
+- a job that failed in the last day
+- a machine at 80 °C or more
+- a disk at least 85% full
+
+## Memory by app
+
+This is approximate: "Operating system" is what's in use that no pod accounts for.
+
+## Setup tab
+
+The Setup tab installs Talos on a Pi over the network, or checks its drives first, and shows the progress. It also has an "Update now" button that scans the network into NetBox.
+
+The Pis it offers come from NetBox: those with a MAC address on `eth0`.
+
+### Who can start an install
+
+The page has [no login](#no-login), so the installer itself checks a password before it starts anything. The dashboard passes the password on and doesn't keep it.
+
+"Update now" needs no password: it only does what the daily scan does.
+
+### What it refuses
+
+- A Pi that is a cluster node.
+- Any Pi while the cluster can't be read.
+- Requests from other sites' pages.
+
+## Runbooks page
+
+The Runbooks page is behind the book icon.
+
+### Where the files come from
+
+The runbooks come from a GitHub repo or from a folder. [The settings](settings.md#runbooks) say which is used when.
+
+- **From GitHub,** it reads the Markdown files in the repo's runbooks folder, and the repo's top-level `CHANGELOG.md`, every 5 minutes. It downloads only the files that changed.
+- **From a folder,** it reads the files again on every visit.
+
+### What the page shows
+
+- A `README.md` among the files is what the page opens on, before a runbook is picked. Below it are the open issues of the repos in [`GITHUB_REPOS`](settings.md#github).
+- A `CHANGELOG.md` among the files is listed apart, next to the dashboard's own changelog, which is built into the binary.
+
+### What Markdown it understands
+
+It understands the Markdown the runbooks use (headings, lists, tables, code, links), not all of it. It never runs HTML in a file.
+
+## History and charts
+
+VictoriaMetrics keeps the history: 30 days in theverse-lab, of which the page shows up to 7. A restart loses nothing. After a restart, "Online since" is read back from the metrics.
+
+## When a source fails
+
+The page says how old its data is, and stops saying "Online" when that data is out of date.
+
+| Source | When it can't be read |
+|---|---|
+| UniFi | Its values disappear from `/metrics`, and `unifi_up` goes to 0. The internet checks keep working. |
+| VictoriaMetrics | The charts are empty and the page says so. The live status keeps working. |
+| NetBox | The last layout of the tray stays. After a restart without NetBox, the nodes show without slots. |
+| Alertmanager | The bell shows `?`. |
+| GitHub's profile page | If GitHub changes the page, the contribution graph stops updating and says so. |
+| GitHub, for runbooks | The last copy read stays. |
+
+## Known limits
+
+### The UniFi API
+
+Ubiquiti's documented API has no WAN latency, speed test or traffic history, so this uses the endpoints behind the UniFi web app (`stat/health` and `stat/device`). They are undocumented, and a UniFi update could change them. The internet checks would keep working.
+
+### Elsewhere on this page and in the settings
+
+- [No login](#no-login) on the page, the Setup tab or the Runbooks page.
+- [Memory by app](#memory-by-app) is approximate.
+- [The tray](#the-tray) matches machines by name.
+- The contribution graph is read from [GitHub's profile page](#when-a-source-fails), not an API.
+- The Runbooks page understands [only some Markdown](#what-markdown-it-understands).
+- Without a fingerprint, [the UDM's certificate isn't checked](settings.md#unifi).
+- [The ntfy topic name is a secret](settings.md#alerts).
+
+## Metrics
+
+The dashboard publishes these at `/metrics`, in Prometheus format:
+
+- `home_probe_*` and `home_internet_up` for the checks.
+- `unifi_up`, `unifi_wan_*_bits_per_second`, `unifi_gateway_*_percent`, `unifi_clients` and `unifi_speedtest_*`.
+- Per UniFi device: `unifi_device_connected`, `unifi_device_uptime_seconds` and `unifi_device_info` (firmware).

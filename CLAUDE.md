@@ -1,6 +1,6 @@
 # home-dashboard: guide for agents
 
-Read [README.md](README.md) first: what the dashboard does, its settings and the changelog's format.
+Read [README.md](README.md) first, for what the dashboard does. Then read [docs/contributing.md](docs/contributing.md), for how to work on it: the checks, the Go version, the changelog's format and how a release works. Its settings are in [docs/settings.md](docs/settings.md), and how it behaves is in [docs/how-it-works.md](docs/how-it-works.md).
 
 ## Keep to the brief
 
