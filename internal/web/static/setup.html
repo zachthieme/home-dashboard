@@ -12,84 +12,71 @@
 <div id="topbar" class="topbar band"></div>
 <script src="common.js"></script>
 <script src="header.js"></script>
+<header class="hero band">
+  <div>
+    <h1>Setup</h1>
+  </div>
+  <div id="facts">
+    <div id="fact-pis" hidden><span>Pis</span><b id="pis-count"></b><small id="pis-ready"></small></div>
+    <div id="fact-last" hidden><span id="last-kind"></span><b id="last-name"></b><small id="last-state"></small><button type="button" class="more" aria-controls="last" aria-expanded="false">What happened</button></div>
+    <div id="fact-scan" hidden><span>NetBox</span><button id="scan-now" type="button" class="act">Update now</button><small id="scan-state" role="status"></small><button type="button" class="more" aria-controls="scan" aria-expanded="false">What changed</button></div>
+  </div>
+</header>
 <main class="band">
   <p id="notice" role="status" hidden></p>
   <p id="loading">Looking for Pis…</p>
-  <section id="install" hidden>
-    <div class="lead">
-      <h1>Install Talos on a Pi</h1>
-      <p>Over the network, with nothing to flash by hand. <a id="how" href="runbooks.html#install-over-the-network" hidden>Read the runbook</a></p>
-    </div>
+  <section id="scan" class="panel-log" hidden>
+    <h2>What the update changed in NetBox</h2>
+    <ul id="scan-log" class="log"></ul>
+  </section>
+  <section id="last" class="panel-log" hidden>
+    <h2 id="last-title"></h2>
+    <ul id="last-log" class="log"></ul>
+  </section>
+  <p id="next" hidden></p>
 
-    <div id="now" hidden>
-      <h2 id="now-title" tabindex="-1"></h2>
-      <ol id="stages"></ol>
-      <p id="now-hint"></p>
-      <ul id="now-log" class="log"></ul>
-    </div>
-
-    <div id="steps">
-      <section>
-        <h2>Pick a Pi</h2>
-        <div id="ready" class="pis"></div>
-        <p id="none" hidden></p>
-        <details id="new">
-          <summary>It’s a new Pi, or it isn’t listed</summary>
-          <ol>
-            <li>Plug it into the TALOS network.</li>
-            <li>Add it to <a id="netbox">NetBox</a>: a device of type Raspberry Pi, with an interface called <code>eth0</code> that has the Pi’s MAC address as its primary one.</li>
-            <li><button id="again" type="button" class="act plain">Look again</button> <span id="again-state" role="status"></span></li>
-          </ol>
-        </details>
-        <details id="members">
-          <summary></summary>
-          <p>These can’t be erased while the cluster is using them. Pick one to see what to do first.</p>
-          <div id="inside" class="pis"></div>
-        </details>
-      </section>
-
-      <section id="blocked" hidden>
-        <h2 id="blocked-title"></h2>
-        <ol id="blocked-steps"></ol>
-      </section>
-
-      <form id="form" hidden>
-        <section id="what">
-          <h2>Choose what goes on it</h2>
-          <div class="fields">
-            <label>Image<select id="image"></select></label>
-            <label>Drive<select id="disk"></select></label>
-          </div>
-        </section>
-        <section id="go">
-          <h2 id="go-title">Check it, then install</h2>
-          <div class="fields"><label>Installer password<input id="password" type="password" autocomplete="off" required></label></div>
-          <div id="choices">
-            <div><h3>Check</h3><p>Starts the Pi and lists its drives. Nothing is written.</p><button id="check" type="submit" class="act plain">Check this Pi</button></div>
-            <div class="danger"><h3>Install</h3><p id="erases"></p><label id="confirm-label"><span></span><input id="confirm" autocomplete="off" autocapitalize="off" spellcheck="false"></label><button id="erase" type="button" class="act danger" disabled>Erase and install</button></div>
-          </div>
-          <button id="stop" type="button" class="act plain" hidden>Stop waiting</button>
-          <p id="error" role="alert"></p>
-        </section>
-      </form>
-    </div>
+  <section id="now" hidden>
+    <h2 id="now-title" tabindex="-1"></h2>
+    <ol id="stages"></ol>
+    <p id="now-hint"></p>
+    <ul id="now-log" class="log"></ul>
+    <form id="halt">
+      <label>Installer password<input id="halt-password" type="password" autocomplete="off" required></label>
+      <button type="submit" class="act plain">Stop waiting</button>
+      <p id="halt-error" class="error" role="alert"></p>
+    </form>
   </section>
 
-  <aside>
-    <section id="scan" hidden>
-      <h2>Scan the network</h2>
-      <p>Records what UniFi and Kubernetes see right now in NetBox. It also runs every morning.</p>
-      <button id="scan-now" type="button" class="act">Scan now</button>
-      <p id="scan-state" role="status"></p>
-      <ul id="scan-log" class="log" hidden></ul>
-    </section>
-    <section id="last" hidden>
-      <h2>Last time</h2>
-      <p id="last-title"></p>
-      <p id="last-hint"></p>
-      <details><summary>What happened</summary><ul id="last-log" class="log"></ul></details>
-    </section>
-  </aside>
+  <section id="install" hidden>
+    <div class="title">
+      <h2>Install Talos on a Pi</h2>
+      <button id="add" type="button" class="act plain" aria-controls="new" aria-expanded="false">Add a new Pi</button>
+    </div>
+    <div id="new" hidden>
+      <p>Plug it into the TALOS network, then add it to <a id="netbox">NetBox</a>: a device of type Raspberry Pi, with an interface called <code>eth0</code> that has the Pi’s MAC address as its primary one.<span id="how" hidden> <a href="runbooks.html#install-over-the-network">Read the runbook</a></span></p>
+      <button id="again" type="button" class="act">Look again</button> <span id="again-state" role="status"></span>
+    </div>
+    <p id="none" hidden></p>
+    <div id="ready" class="pis"></div>
+    <p id="blocked" hidden></p>
+    <form id="form" hidden>
+      <section>
+        <h3>Choose what goes on it</h3>
+        <label>Image<select id="image"></select></label>
+        <label>Drive<select id="disk"></select></label>
+        <p id="drives"></p>
+      </section>
+      <section>
+        <h3>Install</h3>
+        <p>Erases everything on the drive, then writes Talos to it. It stops before erasing if the Pi is the wrong model, or has several drives and you haven’t picked one.</p>
+        <label>Installer password<input id="password" type="password" autocomplete="off" required></label>
+        <label id="confirm-label"><span></span><input id="confirm" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
+        <div class="buttons"><button id="erase" type="button" class="act danger" disabled>Erase and install</button><button id="check" type="submit" class="act plain">Only check it</button></div>
+        <p class="hint">A check starts the Pi and lists its drives. Nothing is written.</p>
+        <p id="error" class="error" role="alert"></p>
+      </section>
+    </form>
+  </section>
 </main>
 </body>
 </html>

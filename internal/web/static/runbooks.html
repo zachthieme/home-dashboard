@@ -13,10 +13,15 @@
 <div id="topbar" class="topbar band"></div>
 <script src="common.js"></script>
 <script src="header.js"></script>
+<header class="hero band">
+  <div>
+    <h1>Runbooks</h1>
+  </div>
+  <search><input id="find" type="search" placeholder="Search" aria-label="Search the runbooks and changelogs" autocomplete="off" spellcheck="false"></search>
+</header>
 <main class="band">
   <p id="notice" role="status" hidden></p>
   <nav aria-label="Runbooks">
-    <search><input id="find" type="search" placeholder="Search" aria-label="Search the runbooks and changelogs" autocomplete="off" spellcheck="false"></search>
     <h2>Runbooks</h2>
     <ul id="books"></ul>
     <h2 id="changes-title" hidden>What’s changed</h2>
@@ -30,7 +35,7 @@
   <article id="book" hidden>
     <a id="back" href="#">Back to the list</a>
     <button id="to-results" type="button" hidden>Back to the results</button>
-    <h1 id="title" tabindex="-1"></h1>
+    <h2 id="title" tabindex="-1"></h2>
     <div id="text"></div>
     <p><a id="source">Edit on GitHub</a></p>
   </article>

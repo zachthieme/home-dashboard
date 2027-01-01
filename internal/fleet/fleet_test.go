@@ -65,7 +65,7 @@ func pod(ns, name string, v float64) history.Sample {
 
 func full() answers {
 	return answers{
-		"temp": {on("a", 71), on("omni", 51)}, "cpu": {on("a", 12)}, "boot": {on("a", 1000)},
+		"temp": {on("a", 71), on("omni", 51)}, "peak": {on("a", 82)}, "cpu": {on("a", 12)}, "boot": {on("a", 1000)},
 		"total": {on("a", 1000), on("omni", 9000)}, "used": {on("a", 700), on("omni", 900)},
 		"disk":   {on("a", 5, "device", "/dev/sda6"), on("a", 40, "device", "/dev/mmcblk0p1"), on("omni", 9, "device", "/dev/nvme0n1p2")},
 		"pods":   {pod("netbox", "netbox-1", 100), pod("netbox", "pg-0", 50), pod("kube-system", "hubble-ui-1", 200), pod("monitoring", "vm-grafana-1", 30), pod("demo", "x", 2), pod("other", "y", 1)},
@@ -79,7 +79,7 @@ func TestRead(t *testing.T) {
 		t.Fatal(err)
 	}
 	a, o := m.Machines["a"], m.Machines["omni"]
-	if *a.Temp != 71 || *a.Mem != 70 || *a.Disk != 40 || a.Drive != "SD card" || *a.Boot != 1000 {
+	if *a.Temp != 71 || *a.Peak != 82 || *a.Mem != 70 || *a.Disk != 40 || a.Drive != "SD card" || *a.Boot != 1000 {
 		t.Errorf("got %+v", a)
 	}
 	if o.CPU != nil || *o.Mem != 10 || o.Drive != "NVMe drive" {

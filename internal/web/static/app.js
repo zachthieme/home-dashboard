@@ -232,7 +232,7 @@ function renderStatus() {
   const at = s == null ? null : new Date(Date.now() - s * 1000);
   const title = { stale: 'No data', up: 'Online', down: 'Offline', unknown: status.lastCheck ? 'Can’t tell' : 'Checking' }[state];
   if ($('state').textContent !== title) $('state').textContent = title;
-  $('hero').className = `band ${state === 'unknown' && !status.lastCheck ? '' : state}`;
+  $('hero').className = `hero band ${state === 'unknown' && !status.lastCheck ? '' : state}`;
   let text = at ? `Last data ${ago(s)}` : 'Waiting for the first check';
   if (stale && at) text = `Last data at ${when(at)}, ${ago(s)}. ${{ up: 'It was online then.', down: 'It was offline then.', unknown: '' }[status.state]}`;
   else if (state === 'down') text += '. Internet is down.';
@@ -347,13 +347,15 @@ function renderCluster() {
   const focus = document.activeElement?.dataset?.machine;
   $('tray').replaceChildren(...groups.map(g => {
     const row = el('div', {}, ...g.map(m => {
-      const warm = !m.dead && m.read.temp != null, state = m.dead ? 'Down' : degrees(m.read.temp);
+      const warm = !m.dead && m.read.temp != null, state = m.dead ? 'Down' : degrees(m.read.temp), peak = warm ? m.read.peak : null;
+      const fresh = m.read.boot && // a recent restart is worth a place on the card
+        Date.now() / 1000 - m.read.boot < 86400, apps = m.node ? (c.runs?.[m.name] || []).length : 0;
       const b = el('button', { type: 'button', className: `slot ${m.dead ? 'dead' : warm ? 'warm' : ''}`, ariaPressed: String(m === now), onclick: () => { chosen = m.id; renderCluster(); },
-        ariaLabel: [m.slot && `Slot ${m.slot}`, m.name || 'empty', m.dead ? 'not answering' : warm ? `${Math.round(m.read.temp)} degrees` : ''].filter(Boolean).join(', ') },
-      el('span', { className: 'top' }, el('small', { textContent: m.slot || '' }), el('small', { className: 'tag', textContent: m.dead ? '' : drives[m.read.drive] || '' })),
-      el('b', { textContent: m.short || 'Empty' }), el('strong', { textContent: m.name ? state : '' }),
+        ariaLabel: [m.slot && `Slot ${m.slot}`, m.name || 'empty', m.dead ? 'not answering' : warm ? `${Math.round(m.read.temp)} degrees` : '', peak != null && `${Math.round(peak)} at most in the last day`].filter(Boolean).join(', ') },
+      el('span', { className: 'top' }, el('b', { textContent: m.short || 'Empty' }), el('small', { textContent: m.slot || '' })),
+      el('span', { className: 'temp' }, el('strong', { textContent: m.name ? state : '' }), ...(peak != null ? [el('span', { className: Math.round(peak) >= HOT ? 'peak hot' : 'peak', title: 'The highest in the last 24 hours' }, 'peak ', el('b', { textContent: degrees(peak) }))] : [])),
       ...(m.name && !m.dead && (m.read.cpu != null || m.read.mem != null) ? [mini('CPU', m.read.cpu), mini('Mem', m.read.mem)] : []),
-      ...(m.name ? [el('span', { className: 'foot' }, ...(m.dead ? ['not answering'] : [upFor(m.read.boot) && `up ${upFor(m.read.boot)}`, m.node && (c.runs?.[m.name] || []).length && plural(c.runs[m.name].length, 'app')].filter(Boolean).map(t => el('small', { textContent: t }))))] : []));
+      ...(m.name ? [el('span', { className: 'foot' }, ...(m.dead ? ['not answering'] : [fresh ? `up ${upFor(m.read.boot)}` : drives[m.read.drive], apps && plural(apps, 'app')].filter(Boolean).map(t => el('small', { textContent: t }))))] : []));
       b.dataset.machine = m.id;
       if (warm) b.style.background = heat(m.read.temp);
       return b;
@@ -559,7 +561,7 @@ async function load() {
     if (id !== request) return;
     lost = true;
     if (data) renderStatus();
-    else { $('state').textContent = 'No data'; $('hero').className = 'band stale'; $('updated').textContent = 'The dashboard server isn’t answering. Trying again every 10 seconds.'; document.title = '? Home network'; }
+    else { $('state').textContent = 'No data'; $('hero').className = 'hero band stale'; $('updated').textContent = 'The dashboard server isn’t answering. Trying again every 10 seconds.'; document.title = '? Home network'; }
   }
   $('charts').classList.remove('loading');
 }

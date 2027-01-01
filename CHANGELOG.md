@@ -18,8 +18,11 @@
 - [user] The top bar is the same on every page, with the bell and all the menus. Before, Setup and Runbooks had only some of the icons.
 - [user] The Runbooks page opens on what the lab is for, how changes are made and where to start. The text is `README.md` in the runbooks folder.
 - [user] The Runbooks page also has the changelogs of the lab and of this dashboard, and lists both repos' open issues under "What's still open". The lab's comes from a `CHANGELOG.md` in the runbooks folder; the dashboard's is built in.
-- [user] The Runbooks page has a search, which looks in the runbooks and both changelogs. Pressing / jumps to it.
-- [user] The Setup page has a new look: numbered steps for an install, its progress by stage, and the scan and the last install to the side.
+- [user] The Runbooks page has a search, at the right of its heading, which looks in the runbooks and both changelogs. Pressing / jumps to it.
+- [user] Setup and Runbooks have the same large heading across the page as the main page. Search is at the right of the Runbooks one.
+- [user] The Pi cards lead with the name and show the day's highest temperature beside the current one, in red from 80°. The drive type moved to the bottom line. Uptime shows there instead for a day after a restart, and always in the details below the tray.
+- [user] The Setup page is simpler. Its heading shows how many Pis are in the cluster or ready to install, the last install, and an "Update now" button for NetBox (it was "Scan now"). Below is one job at a time: two steps to install, or the progress of an install. A check is optional, because an install makes the same checks before it erases anything.
+- [user] The Setup page lists an install's steps newest first.
 - [user] The Setup page says what to do when no Pi is free to install, how to add a new one, and what stands in the way for one that's in the cluster or has no image. Before, it showed greyed-out Pis and no reason.
 - [ops] The Setup page no longer waits for NetBox: it shows the last list of Pis and renews it in the background. Starting an install still asks NetBox first.
 - [user] A menu in the top bar is only as wide as what's in it.

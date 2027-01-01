@@ -151,7 +151,7 @@ function tidyLog(box) {
   }
 }
 
-// Each repository's open issues, under the introduction's last section.
+// Each repository's open issues, after the introduction.
 function openIssues() {
   return el('div', { id: 'open-issues' }, ...data.repos.map(r => {
     const open = r.open || [], read = !!r.updated;
@@ -162,12 +162,11 @@ function openIssues() {
   }));
 }
 
-// What's shown until a runbook is picked: the folder's README, its opening as a banner.
+// What's shown until a runbook is picked: the folder's README, then the open issues.
 function introduction() {
   if (!data.intro) return [el('p', { textContent: 'Pick a runbook to read it here.' })];
-  const text = markdown(data.intro.text, href => link(href, data.intro.name)), rest = text.findIndex(e => e.tagName === 'H3');
-  const lead = text.splice(0, rest < 0 ? text.length : rest);
-  return [el('div', { className: 'lead' }, el('h1', { textContent: data.intro.title }), ...lead), ...text, ...(data.repos.length ? [openIssues()] : [])];
+  return [el('h2', { textContent: data.intro.title }), ...markdown(data.intro.text, href => link(href, data.intro.name)),
+    ...(data.repos.length ? [el('h3', { textContent: 'What’s still open' }), openIssues()] : [])];
 }
 
 async function load() {

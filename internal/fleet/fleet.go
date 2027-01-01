@@ -50,6 +50,7 @@ func ParseApps(s string) ([]App, error) {
 // drive empty, when it doesn't.
 type Reading struct {
 	Temp  *float64 `json:"temp"` // °C
+	Peak  *float64 `json:"peak"` // °C, the highest in the last day
 	CPU   *float64 `json:"cpu"`  // %
 	Mem   *float64 `json:"mem"`  // %
 	Disk  *float64 `json:"disk"` // % of the drive that holds /var
@@ -117,6 +118,7 @@ const drives = `{mountpoint=~"/|/var", fstype!~"squashfs|overlay|tmpfs|ramfs"}`
 
 var queries = map[string]string{
 	"temp":  `max by(instance)(node_thermal_zone_temp)` + named,
+	"peak":  `max by(instance)(max_over_time(node_thermal_zone_temp[1d]))` + named,
 	"cpu":   `(100 - 100 * avg by(instance)(rate(node_cpu_seconds_total{mode="idle"}[5m])))` + named,
 	"total": `max by(instance)(node_memory_MemTotal_bytes)` + named,
 	"used":  `max by(instance)(node_memory_MemTotal_bytes - node_memory_MemAvailable_bytes)` + named,
@@ -161,6 +163,7 @@ func Read(ctx context.Context, q Querier) (*Metrics, error) {
 		}
 	}
 	each("temp", func(r *Reading, v float64, _ map[string]string) { r.Temp = &v })
+	each("peak", func(r *Reading, v float64, _ map[string]string) { r.Peak = &v })
 	each("cpu", func(r *Reading, v float64, _ map[string]string) { v = max(v, 0); r.CPU = &v })
 	each("boot", func(r *Reading, v float64, _ map[string]string) { r.Boot = &v })
 	each("total", func(r *Reading, v float64, _ map[string]string) { r.memTotal = v })
