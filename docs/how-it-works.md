@@ -31,7 +31,7 @@ A bell at the left of the links bar shows how many alerts are firing: red if any
 
 Silenced and inhibited alerts are left out, and so are Watchdog and InfoInhibitor, which fire on purpose.
 
-With an ntfy topic set, the bell also lists the topic's last 12 hours of notifications: Alertmanager's, and anything else sent there, like UniFi alarms. A new notification refreshes the firing list at once.
+With an ntfy topic set, the bell also lists the topic's newest notifications, up to 50: Alertmanager's, and anything else sent there, like UniFi alarms. Those older than 12 hours are dropped when the next one arrives. A new notification refreshes the firing list at once.
 
 ## Open issues
 
@@ -108,7 +108,7 @@ The page says how old its data is, and stops saying "Online" when that data is o
 
 | Source | When it can't be read |
 |---|---|
-| UniFi | Its values disappear from `/metrics`, and `unifi_up` goes to 0. The internet checks keep working. |
+| UniFi | Its values disappear from `/metrics`, and `unifi_up` goes to 0. The page keeps the last traffic and gateway numbers, and says when they're from. If UniFi hasn't been read since the dashboard started, those numbers are missing, and the page doesn't say why. The internet checks keep working. |
 | VictoriaMetrics | The charts are empty and the page says so. The machines' temperatures and the other numbers that come only from it are missing too, and the page says the temperatures can't be read. The live status keeps working. |
 | Kubernetes API | The last numbers stay, marked as old, with the time they're from. [Needs attention](#needs-attention) is hidden. If the cluster has never been read, the page says it isn't answering. |
 | NetBox | The last layout of the tray stays. After a restart without NetBox, the nodes show without slots. |

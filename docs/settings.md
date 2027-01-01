@@ -75,7 +75,7 @@ Either `RUNBOOKS_REPO` or `RUNBOOKS_DIR` turns on [the Runbooks page](how-it-wor
 | Variable | Default | What it does |
 |---|---|---|
 | `ALERTMANAGER_URL` | none | An Alertmanager to show firing alerts from, such as `http://alertmanager:9093`. Without it there's no alerts section. |
-| `ALERTS_LINK` | none | Where "See all alerts" goes, such as Grafana's alerting page |
+| `ALERTS_LINK` | none | Where "See all" in the bell's list goes, such as Grafana's alerting page |
 | `NTFY_TOPIC_URL` | none | An ntfy topic to follow, such as `https://ntfy.sh/<topic>`, for [the bell's notifications](how-it-works.md#alerts). Needs `ALERTMANAGER_URL`. The topic name is a secret: set it from a Kubernetes Secret. |
 
 ## GitHub
