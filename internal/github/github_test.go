@@ -140,3 +140,117 @@ func TestMarkdown(t *testing.T) {
 		t.Errorf("without access: %v, want ErrRefused", err)
 	}
 }
+
+// changelogRepo stands in for GitHub: a runbooks folder with the given files,
+// and a top-level CHANGELOG.md that answers topStatus (with the file on 200).
+func changelogRepo(t *testing.T, folder map[string]string, topStatus *int) *Client {
+	t.Helper()
+	b64 := func(s string) string { return base64.StdEncoding.EncodeToString([]byte(s)) }
+	fileJSON := func(path, text string) string {
+		name := path[strings.LastIndex(path, "/")+1:]
+		return `{"name":"` + name + `","path":"` + path + `","type":"file","sha":"` + b64(text) + `","encoding":"base64","content":"` + b64(text) + `"}`
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		const dir = "/repos/me/lab/contents/runbooks"
+		switch {
+		case r.URL.Path == dir:
+			var list []string
+			for name, text := range folder {
+				list = append(list, `{"name":"`+name+`","path":"runbooks/`+name+`","type":"file","sha":"`+b64(text)+`"}`)
+			}
+			_, _ = w.Write([]byte("[" + strings.Join(list, ",") + "]"))
+		case strings.HasPrefix(r.URL.Path, dir+"/"):
+			name := strings.TrimPrefix(r.URL.Path, dir+"/")
+			text, ok := folder[name]
+			if !ok {
+				w.WriteHeader(http.StatusNotFound)
+				return
+			}
+			_, _ = w.Write([]byte(fileJSON("runbooks/"+name, text)))
+		case r.URL.Path == "/repos/me/lab/contents/CHANGELOG.md" && *topStatus == http.StatusOK:
+			_, _ = w.Write([]byte(fileJSON("CHANGELOG.md", "# Top changelog")))
+		case r.URL.Path == "/repos/me/lab/contents/CHANGELOG.md":
+			w.WriteHeader(*topStatus)
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	return New(srv.URL, "")
+}
+
+func TestMarkdownWithoutTopChangelog(t *testing.T) {
+	missing := http.StatusNotFound
+	c := changelogRepo(t, map[string]string{"a.md": "# A"}, &missing)
+	got, err := c.Markdown(t.Context(), "me/lab", "runbooks", "CHANGELOG.md")
+	if err != nil || !reflect.DeepEqual(got, map[string]string{"a.md": "# A"}) {
+		t.Errorf("got %q, %v; want the folder's files and no error", got, err)
+	}
+}
+
+func TestMarkdownFolderChangelog(t *testing.T) {
+	top := http.StatusNotFound
+	c := changelogRepo(t, map[string]string{"a.md": "# A", "CHANGELOG.md": "# Folder changelog"}, &top)
+	want := map[string]string{"a.md": "# A", "CHANGELOG.md": "# Folder changelog"}
+	if got, err := c.Markdown(t.Context(), "me/lab", "runbooks", "CHANGELOG.md"); err != nil || !reflect.DeepEqual(got, want) {
+		t.Errorf("without a top-level one: got %q, %v; want the folder's", got, err)
+	}
+
+	top = http.StatusOK
+	if got, err := c.Markdown(t.Context(), "me/lab", "runbooks", "CHANGELOG.md"); err != nil || got["CHANGELOG.md"] != "# Top changelog" {
+		t.Errorf("with both: got %q, %v; want the top-level one", got, err)
+	}
+
+	top = http.StatusNotFound
+	if got, err := c.Markdown(t.Context(), "me/lab", "runbooks", "CHANGELOG.md"); err != nil || !reflect.DeepEqual(got, want) {
+		t.Errorf("once the top-level one is removed: got %q, %v; want the folder's", got, err)
+	}
+}
+
+func TestMarkdownTopChangelogRemoved(t *testing.T) {
+	top := http.StatusOK
+	c := changelogRepo(t, map[string]string{"a.md": "# A"}, &top)
+	if got, err := c.Markdown(t.Context(), "me/lab", "runbooks", "CHANGELOG.md"); err != nil || got["CHANGELOG.md"] != "# Top changelog" {
+		t.Fatalf("got %q, %v", got, err)
+	}
+	top = http.StatusNotFound
+	if got, err := c.Markdown(t.Context(), "me/lab", "runbooks", "CHANGELOG.md"); err != nil || !reflect.DeepEqual(got, map[string]string{"a.md": "# A"}) {
+		t.Errorf("once it's removed: got %q, %v; want it gone", got, err)
+	}
+}
+
+func TestMarkdownTopChangelogFailing(t *testing.T) {
+	for _, status := range []int{http.StatusUnauthorized, http.StatusForbidden, http.StatusInternalServerError} {
+		top := status
+		c := changelogRepo(t, map[string]string{"a.md": "# A"}, &top)
+		if got, err := c.Markdown(t.Context(), "me/lab", "runbooks", "CHANGELOG.md"); err == nil {
+			t.Errorf("with %d for CHANGELOG.md: got %q and no error", status, got)
+		}
+	}
+}
+
+func TestMarkdownMissingRunbooks(t *testing.T) {
+	top := http.StatusOK
+	c := changelogRepo(t, map[string]string{"a.md": "# A"}, &top)
+	_, err := c.Markdown(t.Context(), "me/lab", "elsewhere", "CHANGELOG.md")
+	if !errors.Is(err, ErrRefused) || err.Error() != "list elsewhere of me/lab: GitHub refused: 404 Not Found" {
+		t.Errorf("a missing folder: %v, want ErrRefused", err)
+	}
+
+	// The folder lists a file that GitHub then can't find.
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/repos/me/lab/contents/runbooks":
+			_, _ = w.Write([]byte(`[{"name":"gone.md","path":"runbooks/gone.md","type":"file","sha":"g"}]`))
+		case "/repos/me/lab/contents/CHANGELOG.md":
+			_, _ = w.Write([]byte(`{"name":"CHANGELOG.md","path":"CHANGELOG.md","type":"file","sha":"c","encoding":"base64","content":""}`))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+	_, err = New(srv.URL, "").Markdown(t.Context(), "me/lab", "runbooks", "CHANGELOG.md")
+	if !errors.Is(err, ErrRefused) || err.Error() != "read runbooks/gone.md: GitHub refused: 404 Not Found" {
+		t.Errorf("a missing runbook: %v, want ErrRefused", err)
+	}
+}

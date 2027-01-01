@@ -172,7 +172,7 @@ function introduction() {
 async function load() {
   try {
     const res = await fetch('api/runbooks', { cache: 'no-store' });
-    if (res.status === 404) throw new Error('There are no runbooks here: RUNBOOKS_DIR isn’t set.');
+    if (res.status === 404) throw new Error('There are no runbooks here: neither RUNBOOKS_REPO nor RUNBOOKS_DIR is set.');
     if (!res.ok) throw new Error('The runbooks can’t be read.');
     data = await res.json();
   } catch (e) {

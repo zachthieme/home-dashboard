@@ -86,7 +86,7 @@ The Runbooks page is behind the book icon.
 
 The runbooks come from a GitHub repo or from a folder. [The settings](settings.md#runbooks) say which is used when.
 
-- **From GitHub,** it reads the Markdown files in the repo's runbooks folder, and the repo's top-level `CHANGELOG.md`, every 5 minutes. It downloads only the runbooks that changed, but the `CHANGELOG.md` every time.
+- **From GitHub,** it reads the Markdown files in the repo's runbooks folder, and the repo's top-level `CHANGELOG.md` if it has one, every 5 minutes. It downloads only the runbooks that changed, but the `CHANGELOG.md` every time.
 - **From a folder,** it reads the files again on every visit.
 
 ### What the page shows
