@@ -5,9 +5,16 @@
 **Improvements:**
 - [internal] UniFi, the cluster, Alertmanager, the NetBox tray, GitHub issues, runbooks and contributions are all read by one tested loop, which logs only when reads start or stop failing. Intervals and log messages are unchanged. Notifications that arrive during the 2-second pause before an early alerts read no longer cause a second read, and a UniFi devices read cut short by shutdown is no longer stored (#3).
 
+**Bug fixes:**
+- [user] A notification that arrives during the 2-second pause before an early alerts read causes another read again, 2 seconds after the first read ends, so the bell catches up with it as it did before #3 (#4).
+
 **Security:**
 - [ops] The dashboard needs Go 1.26.12 or newer to build, which fixes 20 vulnerabilities in Go's standard library that it could reach with Go 1.26.5. An older Go on the Mac downloads it by itself, and the image build fails rather than use an older builder (#1).
 - [ops] `make release` also runs `govulncheck` (the new `make vuln`), and doesn't push if it finds a vulnerability the code can reach or can't run. `govulncheck` is pinned to v1.11.0 and needs no install (#1).
+
+**Documentation:**
+- [user] The README is a short front page: what the dashboard is, how to run it, and where everything else is. The settings, how it works, and how to contribute and release each have their own page in `docs/` (#6).
+- [ops] The settings page says `GITHUB_TOKEN` also needs read-only Contents on `RUNBOOKS_REPO` when that is set, and lists `GITHUB_API_URL`, which was missing (#6).
 
 ### Collected changes — December 31, 2026
 
