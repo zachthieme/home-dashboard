@@ -28,6 +28,22 @@ const (
 // private one that is usually a missing, expired or too narrow token.
 var ErrRefused = errors.New("GitHub refused")
 
+// refusal is ErrRefused with the status GitHub gave, so that a 404 can be told
+// apart from the others.
+type refusal struct {
+	code   int
+	status string
+}
+
+func (r refusal) Error() string { return fmt.Sprintf("%v: %s", ErrRefused, r.status) }
+func (r refusal) Unwrap() error { return ErrRefused }
+
+// isMissing says whether err is GitHub answering 404.
+func isMissing(err error) bool {
+	var r refusal
+	return errors.As(err, &r) && r.code == http.StatusNotFound
+}
+
 var repoName = regexp.MustCompile(`^[A-Za-z0-9-]+/[A-Za-z0-9._-]+$`)
 
 // ParseRepos reads "owner/name" entries separated by spaces.
@@ -91,7 +107,7 @@ func (c *Client) call(ctx context.Context, path string, out any) error {
 	switch res.StatusCode {
 	case http.StatusOK:
 	case http.StatusUnauthorized, http.StatusForbidden, http.StatusNotFound:
-		return fmt.Errorf("%w: %s", ErrRefused, res.Status)
+		return refusal{res.StatusCode, res.Status}
 	default:
 		return fmt.Errorf("GitHub answered %s", res.Status)
 	}
@@ -250,8 +266,11 @@ func (c *Client) read(ctx context.Context, repo, path string) (cached, error) {
 }
 
 // Markdown reads the Markdown files in dir of repo, and the extra files (such as
-// "CHANGELOG.md" at the top), keyed by file name. A file in dir that hasn't
-// changed since the last call isn't downloaded again.
+// "CHANGELOG.md" at the top), keyed by file name. An extra file replaces a file
+// of the same name in dir. An extra file the repo doesn't have (GitHub answers
+// 404) is left out of the result; any other failure to read one fails the whole
+// call. A file in dir that hasn't changed since the last call isn't downloaded
+// again.
 func (c *Client) Markdown(ctx context.Context, repo, dir string, extra ...string) (map[string]string, error) {
 	var list []file
 	if err := c.call(ctx, contentsPath(repo, dir), &list); err != nil {
@@ -277,6 +296,9 @@ func (c *Client) Markdown(ctx context.Context, repo, dir string, extra ...string
 	}
 	for _, p := range extra {
 		got, err := c.read(ctx, repo, p)
+		if isMissing(err) {
+			continue
+		}
 		if err != nil {
 			return nil, err
 		}
