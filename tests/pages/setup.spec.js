@@ -131,3 +131,30 @@ test.describe('after a check or an install', () => {
     });
   }
 });
+
+test.describe("when something isn't answering", () => {
+  test("without the cluster, it says installing is off, and hides the install part", async ({ page, dash }) => {
+    await dash.open('setup.html', { 'api/setup': answer({ boards: [BOARD], clusterOk: false }) });
+    await expect(page.locator('#notice')).toBeVisible();
+    await expect(page.locator('#notice')).toContainText('Installing is off until it does.');
+    await expect(page.locator('#install')).toBeHidden();
+  });
+
+  test("without the installer, it says nothing can be installed, and hides the install part", async ({ page, dash }) => {
+    const given = answer({ boards: [BOARD] });
+    given.installer = { configured: true, ok: false };
+    await dash.open('setup.html', { 'api/setup': given });
+    await expect(page.locator('#notice')).toHaveText('The installer isn’t answering, so nothing can be installed right now.');
+    await expect(page.locator('#install')).toBeHidden();
+  });
+
+  test('without NetBox, it says the list of Pis may be missing or old', async ({ page, dash }) => {
+    await dash.open('setup.html', { 'api/setup': answer({ boards: [], boardsOk: false }) });
+    await expect(page.locator('#notice')).toHaveText('NetBox isn’t answering, so the list of Pis may be missing or old.');
+  });
+
+  test("without the dashboard, it says what's shown may be old", async ({ page, dash }) => {
+    await dash.open('setup.html', { 'api/setup': null });
+    await expect(page.locator('#notice')).toHaveText('The dashboard isn’t answering. What’s shown may be old.');
+  });
+});
