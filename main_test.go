@@ -20,8 +20,8 @@ type pollLogs struct {
 }
 
 func (l *pollLogs) Enabled(context.Context, slog.Level) bool { return true }
-func (l *pollLogs) WithAttrs([]slog.Attr) slog.Handler        { return l }
-func (l *pollLogs) WithGroup(string) slog.Handler             { return l }
+func (l *pollLogs) WithAttrs([]slog.Attr) slog.Handler       { return l }
+func (l *pollLogs) WithGroup(string) slog.Handler            { return l }
 func (l *pollLogs) Handle(_ context.Context, r slog.Record) error {
 	line := r.Level.String() + " " + r.Message
 	r.Attrs(func(a slog.Attr) bool {
@@ -166,5 +166,93 @@ func TestPollLoopWaitsAsLongAsTheSourceAsks(t *testing.T) {
 		if !slices.Equal(reads, want) {
 			t.Errorf("read at %v, want %v", reads, want)
 		}
+	})
+}
+
+func TestPollLoopReadsEarlyWhenWoken(t *testing.T) {
+	t.Run("while waiting", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			p := testPollLoop(&pollLogs{})
+			p.wake = newPollWaker()
+			var reads []time.Duration
+			start := time.Now()
+			go p.run(ctx, func() error {
+				reads = append(reads, time.Since(start))
+				return nil
+			})
+			time.Sleep(10 * time.Second)
+			p.wake.poke()
+			time.Sleep(10 * time.Second)
+			cancel()
+			synctest.Wait()
+			want := []time.Duration{0, 12 * time.Second} // after the 2-second pause
+			if !slices.Equal(reads, want) {
+				t.Errorf("read at %v, want %v", reads, want)
+			}
+		})
+	})
+	t.Run("a burst during a read", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			p := testPollLoop(&pollLogs{})
+			p.wake = newPollWaker()
+			var reads []time.Duration
+			start := time.Now()
+			reading := make(chan struct{})
+			finish := make(chan struct{})
+			go p.run(ctx, func() error {
+				reads = append(reads, time.Since(start))
+				if len(reads) == 1 {
+					close(reading)
+					<-finish
+				}
+				return nil
+			})
+			<-reading
+			for range 10 {
+				p.wake.poke() // mustn't wait for the loop
+			}
+			close(finish)
+			time.Sleep(30 * time.Second)
+			for range 10 {
+				p.wake.poke() // nor while it waits
+			}
+			time.Sleep(time.Minute)
+			cancel()
+			synctest.Wait()
+			// One read for each burst, once it has settled; the regular one
+			// still comes a minute after the first.
+			want := []time.Duration{0, 2 * time.Second, 32 * time.Second, time.Minute}
+			if !slices.Equal(reads, want) {
+				t.Errorf("read at %v, want %v", reads, want)
+			}
+		})
+	})
+	t.Run("shutdown during the pause", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			p := testPollLoop(&pollLogs{})
+			p.wake = newPollWaker()
+			reads := 0
+			done := make(chan struct{})
+			go func() {
+				defer close(done)
+				p.run(ctx, func() error { reads++; return nil })
+			}()
+			synctest.Wait()
+			p.wake.poke()
+			time.Sleep(time.Second)
+			cancel()
+			synctest.Wait()
+			select {
+			case <-done:
+			default:
+				t.Fatal("still running after its context ended")
+			}
+			if reads != 1 {
+				t.Errorf("read %d times, want 1", reads)
+			}
+		})
 	})
 }
