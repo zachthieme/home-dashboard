@@ -320,7 +320,7 @@ function renderCluster() {
   const c = data.cluster, stale = isStale() || !c.ok;
   $('cluster').hidden = !c.configured;
   if (!c.configured) return;
-  const shown = JSON.stringify([c, stale, chosen, Math.floor(Date.now() / 60000)]); // "3 min ago" has to move on
+  const shown = JSON.stringify([c, data.historyConfigured, stale, chosen, Math.floor(Date.now() / 60000)]); // "3 min ago" has to move on
   if (renderCluster.shown === shown) return;
   renderCluster.shown = shown;
   $('cluster').classList.toggle('stale', stale);
@@ -368,7 +368,7 @@ function renderCluster() {
   if (focus) [...$('tray').querySelectorAll('button')].find(b => b.dataset.machine === focus)?.focus({ preventScroll: true });
 
   const t = c.tray, layout = !t.configured ? '' : t.refused ? 'NetBox refused, so the layout may be missing or old. Check the dashboard’s token.' : t.ok ? '' : t.updated ? `NetBox isn’t answering. The layout is from ${when(new Date(t.updated))}.` : 'NetBox isn’t answering, so the slots aren’t known.';
-  $('tray-key').replaceChildren(...(c.metricsOk ? ['Cool, 50°', el('i', { ariaHidden: 'true' }), `${HOT}°, where a Pi slows itself down`] : ['The temperatures can’t be read from VictoriaMetrics right now.']), ...(layout ? [el('span', { textContent: layout })] : []));
+  $('tray-key').replaceChildren(...(c.metricsOk ? ['Cool, 50°', el('i', { ariaHidden: 'true' }), `${HOT}°, where a Pi slows itself down`] : [data.historyConfigured === false ? 'The temperatures need METRICS_URL, which isn’t set.' : 'The temperatures can’t be read from VictoriaMetrics right now.']), ...(layout ? [el('span', { textContent: layout })] : []));
 
   const r = now?.dead ? {} : now?.read || {}, runs = c.runs?.[now?.name] || [];
   const about = [now?.slot && `Slot ${now.slot}`, now?.dead ? 'not answering' : r.drive, now?.name && !now.node ? 'not in the cluster' : '', r.boot && `up ${span(Date.now() / 1000 - r.boot).replace(/ \d+s$/, '')}`].filter(Boolean).join(', ');
@@ -540,7 +540,7 @@ function render() {
 
   renderOverview();
   notice([g.configured && g.updated && !g.ok ? `UniFi isn’t answering. Traffic and gateway numbers are from ${when(new Date(g.updated))}.` : '',
-    data.historyOk === false ? 'The history can’t be read from VictoriaMetrics right now, so the charts are empty.' : ''].filter(Boolean).join(' '));
+    data.historyOk === false ? (data.historyConfigured === false ? 'The charts are empty because METRICS_URL isn’t set.' : 'The history can’t be read from VictoriaMetrics right now, so the charts are empty.') : ''].filter(Boolean).join(' '));
   $('outages').replaceChildren(...(h.outages.length ? h.outages.map(o =>
     el('li', {}, el('b', { textContent: dayClock(new Date(o.start)) }), `${lasted(o)}${o.end ? '' : ' so far'}`))
     : [el('li', { textContent: 'None recorded in this time range.' })]));

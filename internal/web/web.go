@@ -435,11 +435,12 @@ func (s *Server) data(w http.ResponseWriter, r *http.Request) {
 		Gateway  Gateway       `json:"gateway"`
 		Cluster  Cluster       `json:"cluster"`
 		History  store.History `json:"history"`
-		HistOK   bool          `json:"historyOk"` // false: the charts are empty because the metrics can't be read
+		HistConf bool          `json:"historyConfigured"` // false: there's nowhere to read the history from
+		HistOK   bool          `json:"historyOk"`         // false: the charts are empty, because there's nowhere to read the history from or it can't be read
 		Links    []LinkGroup   `json:"links"`
 		Repos    []Repo        `json:"repos"`
 		Activity Activity      `json:"activity"`
-	}{now, int(rg.step.Seconds()), s.store.Status(), gw, cluster, hist, histOK, s.links, repos, act})
+	}{now, int(rg.step.Seconds()), s.store.Status(), gw, cluster, hist, s.history != nil, histOK, s.links, repos, act})
 	if err != nil {
 		slog.Debug("send data", "err", err)
 	}
