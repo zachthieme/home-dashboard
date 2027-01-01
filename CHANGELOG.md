@@ -29,6 +29,9 @@
 - [user] The pod count is gone from the cluster's heading; the apps and the attention strip say more.
 - [internal] The code that saved history to a ConfigMap is gone from the Kubernetes client.
 
+**Bug fixes:**
+- [user] The Setup page's Look again button is no longer underlined like a link.
+
 **Security:**
 - [ops] The Setup tab won't install on a Pi that's in the cluster, or on any Pi while the cluster can't be read, and it refuses requests sent by other sites' pages.
 
