@@ -7,6 +7,8 @@
 
 **Bug fixes:**
 - [user] A notification that arrives during the 2-second pause before an early alerts read causes another read again, 2 seconds after the first read ends, so the bell catches up with it as it did before #3 (#4).
+- [user] The Setup tab links to the runbooks whenever the Runbooks page is on, including when they come from `RUNBOOKS_REPO` without `RUNBOOKS_DIR` (#8).
+- [user] Without `METRICS_URL`, the page says the charts and temperatures need it, rather than that VictoriaMetrics can't be read (#8).
 
 **Security:**
 - [ops] The dashboard needs Go 1.26.12 or newer to build, which fixes 20 vulnerabilities in Go's standard library that it could reach with Go 1.26.5. An older Go on the Mac downloads it by itself, and the image build fails rather than use an older builder (#1).
@@ -18,6 +20,7 @@
 **Documentation:**
 - [user] The README is a short front page: what the dashboard is, how to run it, and where everything else is. The settings, how it works, and how to contribute and release each have their own page in `docs/` (#6).
 - [ops] The settings page says `GITHUB_TOKEN` also needs read-only Contents on `RUNBOOKS_REPO` when that is set, and lists `GITHUB_API_URL`, which was missing (#6).
+- [ops] The docs explain each fact in one place, say what happens when the Kubernetes API, ntfy or GitHub's open issues can't be read, and correct what they said about the charts without `METRICS_URL` or `UNIFI_API_KEY`, when the gateway is tried, the bell when Alertmanager can't be read, "Online since", and which runbooks are downloaded (#7).
 
 ### Collected changes — December 31, 2026
 
