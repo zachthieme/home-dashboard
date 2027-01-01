@@ -13,6 +13,7 @@
 - [user] The bell no longer lists notifications older than 12 hours when no new one has arrived since; with none left, it says there are none in the last 12 hours (#12).
 - [user] The Runbooks page shows the runbooks from a GitHub repo that has no top-level `CHANGELOG.md`, instead of none (#9).
 - [user] When the Runbooks page is off, its message says that neither `RUNBOOKS_REPO` nor `RUNBOOKS_DIR` is set, instead of naming only `RUNBOOKS_DIR` (#9).
+- [user] On a phone, a repo's areas under "Open issues" go onto more rows when they don't fit on one, and a long area name breaks inside its button, so the main page no longer scrolls sideways when a repo's open issues span five or more areas. Where the areas fit on one row, the row looks as before (#17).
 
 **Security:**
 - [ops] The dashboard needs Go 1.26.12 or newer to build, which fixes 20 vulnerabilities in Go's standard library that it could reach with Go 1.26.5. An older Go on the Mac downloads it by itself, and the image build fails rather than use an older builder (#1).
@@ -24,6 +25,10 @@
 
 **Testing:**
 - [internal] Tests now run the UniFi, cluster, alerts, NetBox tray and GitHub reads with their real clients against fake servers. They check when each source is read, what the page is given, what is logged, and that a read cut short by shutdown stores nothing. The tray's read moved into its own function so a test can call it, with no change to what it does (#5).
+- [internal] The page tests check how the Runbooks page draws Markdown: links, bold, emphasis and code, headings, lists, tables, code blocks, and HTML that must stay text (#14).
+- [internal] Page tests check what the Setup page shows in each state of an install, and what its buttons send (#15).
+- [internal] `make test-pages` now checks the Pi cards on the main page: a working Pi, a dead one, missing readings, a recent restart, empty slots, machines outside the cluster or the tray, what a screen reader is told, and shortened names (#16).
+- [internal] The page tests check the row of areas with six and ten areas and with a long area name, at 320 and 375 pixels, check that rows that fit stay one row as wide as before, and open an area on the second row (#17).
 
 **Documentation:**
 - [user] The README is a short front page: what the dashboard is, how to run it, and where everything else is. The settings, how it works, and how to contribute and release each have their own page in `docs/` (#6).
