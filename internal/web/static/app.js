@@ -376,7 +376,8 @@ function renderCluster() {
   $('machine').replaceChildren(...(now ? [el('div', {}, el('h3', { textContent: now.name || 'Empty slot' }), el('p', { textContent: about })),
     bar('CPU', 'cpu', r.cpu), bar('Memory', 'mem', r.mem), bar('Disk', 'disk', r.disk),
     el('p', { className: 'runs' }, el('b', { textContent: !now.node ? 'Outside the cluster' : now.dead ? 'Was running' : 'Running here' }), el('br'),
-      now.node ? few(runs).join(', ') || 'Nothing of its own' : r.temp == null ? 'It isn’t monitored yet.' : 'Its apps aren’t listed.')] : []));
+      now.node ? few(runs).join(', ') || 'Nothing of its own' : r.temp != null ? 'Its apps aren’t listed.'
+        : c.metricsOk ? 'It isn’t monitored yet.' : data.historyConfigured === false ? 'Its temperature needs METRICS_URL, which isn’t set.' : 'Its temperature can’t be read from VictoriaMetrics right now.')] : []));
 
   const links = data.links.flatMap(g => g.links), more = [];
   if (c.apps?.length) more.push(el('section', {}, el('h3', { textContent: 'Apps' }), el('table', { id: 'apps' },
