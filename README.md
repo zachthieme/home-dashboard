@@ -79,3 +79,7 @@ Add a line to [CHANGELOG.md](CHANGELOG.md) with every change. It follows the for
 ## Deploy to theverse-lab
 
 Commit, then run `make release`. It runs the tests and linter on this machine, and pushes to `main` only if they pass. GitHub then builds and publishes `ghcr.io/zachthieme/home-dashboard`, tagged with the commit's full SHA. It doesn't run the tests, so don't push to `main` directly. The Kubernetes manifest, the API key steps and the upgrade steps are in the home-lab repo, under `clusters/theverse-lab/apps/home-dashboard/`. Omni applies it from there.
+
+## Licence
+
+[MIT](LICENSE). The font, Schibsted Grotesk, has [its own licence](internal/web/static/fonts/LICENSE.txt) (SIL Open Font License).
