@@ -1,6 +1,4 @@
 // The Setup tab: scan the network into NetBox, and install Talos on a Pi.
-const $ = id => document.getElementById(id);
-const el = (tag, props = {}, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids); return e; };
 const time = t => new Date(t).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit', second: '2-digit' });
 const day = t => new Date(t).toDateString() === new Date().toDateString() ? time(t) : new Date(t).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
 const FINAL = ['done', 'failed', 'stopped', 'expired'];
@@ -71,7 +69,7 @@ function renderForm() {
 
 function render() {
   const { configured, ok, status } = data.installer;
-  $('book-icon').hidden = $('how').hidden = !data.runbooks;
+  $('how').hidden = !data.runbooks;
   renderScan();
   $('install').hidden = !configured;
   const troubles = [configured && !ok && 'The installer isn’t answering.', configured && !data.boardsOk && 'NetBox isn’t answering, so the list of Pis may be missing.'].filter(Boolean);

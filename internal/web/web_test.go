@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
@@ -54,7 +55,7 @@ func TestRoutes(t *testing.T) {
 	s.SetAlerts(time.Now(), nil, errors.New("gone"))
 	h := s.Handler()
 	for path, want := range map[string]int{
-		"/": 200, "/app.js": 200, "/fonts/schibsted-grotesk.woff2": 200, "/healthz": 200, "/nope": 404,
+		"/": 200, "/app.js": 200, "/header.js": 200, "/api/header": 200, "/fonts/schibsted-grotesk.woff2": 200, "/healthz": 200, "/nope": 404,
 		"/api/data?range=1h": 200, "/api/data?range=7d": 200, "/api/data?range=9y": 400,
 	} {
 		w := httptest.NewRecorder()
@@ -67,13 +68,22 @@ func TestRoutes(t *testing.T) {
 				Gateway Gateway
 				Cluster Cluster
 				Repos   []Repo
-				Alerts  Alerts
 			}
 			if err := json.Unmarshal(w.Body.Bytes(), &d); err != nil || d.Gateway.OK || d.Gateway.Rx != 5 || d.Cluster.OK || d.Cluster.Pods != 5 || !d.Cluster.MetricsOK || !d.Cluster.Tray.Refused || len(d.Cluster.Tray.Slots) != 1 {
 				t.Errorf("a failed poll must keep old numbers but mark them: %+v, %v", d, err)
 			}
 			if len(d.Repos) != 1 || d.Repos[0].OK || !d.Repos[0].Refused || len(d.Repos[0].Open) != 1 {
 				t.Errorf("a failed read must keep the old issues but mark them: %+v", d.Repos)
+			}
+		}
+		if path == "/api/header" {
+			var d struct {
+				Links           []LinkGroup
+				Alerts          Alerts
+				Setup, Runbooks bool
+			}
+			if err := json.Unmarshal(w.Body.Bytes(), &d); err != nil || d.Links == nil || d.Setup || d.Runbooks {
+				t.Errorf("header: %+v, %v", d, err)
 			}
 			if a := d.Alerts; !a.Configured || a.OK || len(a.Firing) != 1 || a.Link != "http://grafana/alerting" {
 				t.Errorf("a failed read must keep the old alerts but mark them: %+v", a)
@@ -151,5 +161,23 @@ func TestMetrics(t *testing.T) {
 	s.Handler().ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/metrics", nil))
 	if body := w.Body.String(); !strings.Contains(body, "unifi_up 0\n") || strings.Contains(body, "unifi_wan_rx") || strings.Contains(body, "unifi_device_connected") {
 		t.Errorf("a failed UniFi read must drop its values:\n%s", body)
+	}
+}
+
+// The bar at the top is one component. A page that leaves it out, or draws its
+// own, would have different icons and menus from the others.
+func TestEveryPageHasTheSameHeader(t *testing.T) {
+	pages, err := fs.Glob(static, "static/*.html")
+	if err != nil || len(pages) < 3 {
+		t.Fatalf("pages %v, %v", pages, err)
+	}
+	for _, p := range pages {
+		b, _ := static.ReadFile(p)
+		_, rest, _ := strings.Cut(string(b), "<body")
+		_, rest, _ = strings.Cut(rest, ">\n")
+		want := "<div id=\"topbar\" class=\"topbar band\"></div>\n<script src=\"common.js\"></script>\n<script src=\"header.js\"></script>\n"
+		if !strings.HasPrefix(rest, want) {
+			t.Errorf("%s must start with the shared bar", p)
+		}
 	}
 }

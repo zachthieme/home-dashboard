@@ -14,7 +14,7 @@ import (
 func TestRunbooks(t *testing.T) {
 	dir := t.TempDir()
 	for name, text := range map[string]string{
-		"b.md": "# Alpha\n\nDo this.\n", "a.md": "No title here.\n", "c.md": "# upgrade\n", "notes.txt": "not a runbook",
+		"b.md": "# Alpha\n\nDo this.\n", "a.md": "No title here.\n", "c.md": "# upgrade\n", "README.md": "# Our lab\n\nHello.\n", "notes.txt": "not a runbook",
 	} {
 		if err := os.WriteFile(filepath.Join(dir, name), []byte(text), 0o600); err != nil {
 			t.Fatal(err)
@@ -32,6 +32,7 @@ func TestRunbooks(t *testing.T) {
 	s.EnableRunbooks(dir, "https://git.example/runbooks/")
 	var got struct {
 		Source string
+		Intro  *Runbook
 		Books  []Runbook
 	}
 	if err := json.Unmarshal(get().Body.Bytes(), &got); err != nil {
@@ -40,6 +41,9 @@ func TestRunbooks(t *testing.T) {
 	want := []Runbook{{"a", "a", "No title here."}, {"b", "Alpha", "Do this."}, {"c", "upgrade", ""}}
 	if got.Source != "https://git.example/runbooks/" || len(got.Books) != len(want) {
 		t.Fatalf("got %+v", got)
+	}
+	if got.Intro == nil || *got.Intro != (Runbook{"README", "Our lab", "Hello."}) {
+		t.Errorf("the README is the introduction, not a runbook: %+v", got.Intro)
 	}
 	for i := range want {
 		if got.Books[i] != want[i] {

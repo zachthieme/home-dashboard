@@ -1,7 +1,5 @@
 // The Runbooks page: a list, and the one the address names, as
 // #reflash-a-board or #reflash-a-board/a-heading-in-it.
-const $ = id => document.getElementById(id);
-const el = (tag, props = {}, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids); return e; };
 let data = null;
 
 // Links between runbooks stay here; the ones to the rest of the repo go to it.
@@ -57,6 +55,14 @@ function show(moved) {
   if (moved) $('title').focus({ preventScroll: true });
 }
 
+// What's shown until a runbook is picked: the folder's README, its opening as a banner.
+function introduction() {
+  if (!data.intro) return [el('p', { textContent: 'Pick a runbook to read it here.' })];
+  const text = markdown(data.intro.text, href => link(href, data.intro.name)), rest = text.findIndex(e => e.tagName === 'H3');
+  const lead = text.splice(0, rest < 0 ? text.length : rest);
+  return [el('div', { className: 'lead' }, el('h1', { textContent: data.intro.title }), ...lead), ...text];
+}
+
 async function load() {
   try {
     const res = await fetch('api/runbooks', { cache: 'no-store' });
@@ -68,10 +74,10 @@ async function load() {
     $('notice').textContent = e instanceof TypeError ? 'The dashboard isn’t answering.' : e.message;
     return;
   }
-  $('gear').hidden = !data.setup;
   $('books').replaceChildren(...data.books.map(b => el('li', {}, el('a', { href: `#${b.name}`, textContent: b.title }))));
   $('notice').hidden = !!data.books.length;
   $('notice').textContent = 'There are no runbooks yet.';
+  $('pick').replaceChildren(...introduction());
   show(false);
 }
 window.addEventListener('hashchange', () => { if (data) show(true); });

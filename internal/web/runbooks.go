@@ -47,6 +47,10 @@ func readRunbooks(dir string) ([]Runbook, error) {
 	return books, nil
 }
 
+// introName is the file shown before a runbook is picked. Git hosts show it on
+// the folder, too.
+const introName = "README"
+
 func (s *Server) runbookList(w http.ResponseWriter, _ *http.Request) {
 	books, err := readRunbooks(s.runbooks)
 	if err != nil {
@@ -54,9 +58,14 @@ func (s *Server) runbookList(w http.ResponseWriter, _ *http.Request) {
 		problem(w, http.StatusInternalServerError, "The runbooks can't be read.")
 		return
 	}
+	var intro *Runbook
+	if i := slices.IndexFunc(books, func(b Runbook) bool { return b.Name == introName }); i >= 0 {
+		b := books[i]
+		intro, books = &b, slices.Delete(books, i, i+1)
+	}
 	reply(w, http.StatusOK, struct {
 		Source string    `json:"source"`
+		Intro  *Runbook  `json:"intro"` // null without a README
 		Books  []Runbook `json:"books"`
-		Setup  bool      `json:"setup"`
-	}{s.runbookSource, books, s.setup != nil})
+	}{s.runbookSource, intro, books})
 }

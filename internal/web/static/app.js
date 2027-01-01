@@ -1,16 +1,10 @@
 'use strict';
-const $ = id => document.getElementById(id);
-const el = (tag, props = {}, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids); return e; };
-const svg = (tag, attrs = {}) => { const e = document.createElementNS('http://www.w3.org/2000/svg', tag); for (const k in attrs) e.setAttribute(k, attrs[k]); return e; };
 
 const ms = v => v == null ? '–' : `${v < 10 ? v.toFixed(1) : Math.round(v)} ms`;
 const pct = v => v == null ? '–' : `${v > 0 && v < 10 ? v.toFixed(1) : Math.round(v)}%`;
 // Floor to two decimals, so anything short of perfect never shows as 100%.
 const uptime = v => v == null ? '–' : v === 100 ? '100%' : `${(Math.floor(v * 100) / 100).toFixed(2)}%`;
 const bits = v => v == null ? '–' : v >= 1e9 ? `${(v / 1e9).toFixed(1)} Gbps` : v >= 1e6 ? `${(v / 1e6).toFixed(v < 1e7 ? 1 : 0)} Mbps` : `${Math.round(v / 1e3)} kbps`;
-const span = s => { s = Math.max(0, Math.round(s)); const d = Math.floor(s / 86400), h = Math.floor(s % 86400 / 3600), m = Math.floor(s % 3600 / 60); return d ? `${d}d ${h}h` : h ? `${h}h ${m}m` : m ? `${m}m ${s % 60}s` : `${s}s`; };
-const clock = t => t.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
-const dayClock = t => `${t.toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' })}, ${clock(t)}`;
 
 const RANGES = { '1h': 'Last hour', '6h': '6 hours', '24h': '24 hours', '7d': '7 days' };
 let range = RANGES[location.hash.slice(1)] ? location.hash.slice(1) : '24h';
@@ -153,8 +147,6 @@ function draw(c) {
 }
 
 const ago = s => s < 1 ? 'just now' : s < 60 ? `${Math.floor(s)} second${s < 2 ? '' : 's'} ago` : `${span(s)} ago`;
-const when = t => t.toDateString() === new Date().toDateString() ? clock(t) : dayClock(t);
-const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
 const SPAN = { '1h': 3600, '6h': 21600, '24h': 86400, '7d': 604800 };
 const during = () => `last ${{ '1h': 'hour', '6h': '6 hours', '24h': '24 hours', '7d': '7 days' }[data.range]}`;
 
@@ -496,40 +488,6 @@ function repoSection(r) {
   return box;
 }
 
-function closeMenus(except) {
-  for (const b of $('links').querySelectorAll('button')) if (b !== except) { b.ariaExpanded = 'false'; b.nextElementSibling.hidden = true; }
-}
-// Moves an open list back in if it runs off a narrow screen.
-function pullIn(list) {
-  list.style.left = '';
-  const over = list.getBoundingClientRect().right + 8 - document.documentElement.clientWidth;
-  if (over > 0) list.style.left = `${-16 - over}px`;
-}
-function renderLinks() {
-  $('gear').hidden = !data.setup;
-  $('book-icon').hidden = !data.runbooks;
-  const shown = JSON.stringify(data.links);
-  if ($('links').dataset.shown === shown) return;
-  $('links').dataset.shown = shown;
-  $('links').hidden = !data.links.length && !data.alerts?.configured;
-  $('links').replaceChildren(alertsMenu, ...data.links.map(g => {
-    const list = el('ul', { hidden: true }, ...g.links.map(l => el('li', {}, el('a', { href: l.url }, l.name, el('small', { textContent: l.note || '' })))));
-    const button = el('button', { type: 'button', textContent: g.name, ariaExpanded: 'false', onclick: () => {
-      closeMenus(button);
-      list.hidden = !list.hidden; button.ariaExpanded = String(!list.hidden);
-      pullIn(list);
-    } });
-    return el('div', { className: 'menu' }, button, list);
-  }));
-}
-document.addEventListener('pointerdown', e => { if (!$('links').contains(e.target)) closeMenus(); });
-$('links').addEventListener('focusout', e => { if (e.relatedTarget && !$('links').contains(e.relatedTarget)) closeMenus(); });
-$('links').addEventListener('keydown', e => {
-  if (e.key !== 'Escape') return;
-  const open = $('links').querySelector('button[aria-expanded=true]');
-  closeMenus(); open?.focus();
-});
-
 const outageEnd = o => Date.parse(o.end || data.now) / 1000;
 
 // One bar per slice of the time range: red if any outage touched it.
@@ -566,55 +524,9 @@ function renderOverview() {
   $('overview').replaceChildren(...panels);
 }
 
-// A bell with a count sits first in the links bar, left of the menus; clicking it opens the list.
-const firedFor = s => s < 60 ? 'under a minute' : span(s).replace(/ \d+s$/, '');
-const bell = () => { const g = svg('svg', { viewBox: '0 0 24 24', 'aria-hidden': 'true' }); g.append(svg('path', { d: 'M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9' }), svg('path', { d: 'M10.3 21a1.94 1.94 0 0 0 3.4 0' })); return g; };
-const alertsPanel = el('div', { className: 'panel', hidden: true });
-const alertsButton = el('button', { type: 'button', ariaExpanded: 'false', onclick: () => {
-  closeMenus(alertsButton);
-  alertsPanel.hidden = !alertsPanel.hidden; alertsButton.ariaExpanded = String(!alertsPanel.hidden);
-  if (!alertsPanel.hidden) { markSeen(); renderAlerts(); pullIn(alertsPanel); }
-} });
-// Notifications newer than the last time the list was opened get a dot on the bell (this browser only).
-const SEEN = 'bell-seen';
-const seenAt = () => { try { return Number(localStorage.getItem(SEEN)) || 0; } catch { return 0; } };
-const markSeen = () => { const t = Date.parse(data?.alerts?.recent?.[0]?.time || 0); if (t) try { localStorage.setItem(SEEN, String(t)); } catch { /* private mode */ } };
-// An ntfy message's useful line: its title, then the first line that isn't Alertmanager boilerplate.
-const BOILER = /^(Status|Receiver|Alert|Severity|Starts at|Ends at|Source|Silence):/;
-const detail = m => (m.message || '').split('\n').map(l => l.trim()).find(l => l && !BOILER.test(l)) || '';
-const alertsMenu = el('div', { className: 'menu alerts', hidden: true }, alertsButton, alertsPanel);
-function renderAlerts() {
-  const a = data.alerts;
-  alertsMenu.hidden = !a?.configured;
-  if (!a?.configured) return;
-  const firing = a.firing || [], broken = !a.ok || lost, critical = firing.some(x => x.severity === 'critical');
-  alertsMenu.classList.toggle('calm', !firing.length && !broken);
-  const label = firing.length ? plural(firing.length, 'alert') + ' firing' : broken ? 'Alerts can’t be read' : 'No alerts firing';
-  alertsButton.ariaLabel = label; alertsButton.title = label;
-  const recent = a.recent || [], unseen = recent.length && Date.parse(recent[0].time) > seenAt();
-  alertsButton.replaceChildren(bell(), ...(firing.length || broken ? [el('span', { className: `count ${critical ? 'critical' : ''}`, textContent: firing.length || '?' })]
-    : unseen ? [el('span', { className: 'dot', title: 'New notifications' })] : []));
-  const now = Date.parse(data.now);
-  const feedNote = a.feed === 'down' ? 'The ntfy feed isn’t connected, so recent notifications may be missing.' : '';
-  const note = !a.updated ? 'Waiting for Alertmanager.' : broken ? `${lost ? 'The dashboard server isn’t answering.' : 'Alertmanager isn’t answering.'} This list is from ${when(new Date(a.updated))}.` : '';
-  alertsPanel.replaceChildren(
-    el('div', { className: 'head' }, el('h2', { textContent: label }), ...(a.link ? [el('a', { href: a.link, textContent: 'See all' })] : [])),
-    ...(note ? [el('p', { textContent: note })] : []),
-    ...(feedNote ? [el('p', { textContent: feedNote })] : []),
-    el('ul', {}, ...firing.map(x => el('li', {},
-      el('b', {}, el('span', { className: `sev ${x.severity}`, textContent: x.severity }), x.summary || x.name),
-      el('small', { textContent: [x.summary ? x.name : '', x.where, `for ${firedFor((now - Date.parse(x.since)) / 1000)}`].filter(Boolean).join(' · ') })))),
-    ...(a.feed ? [el('h3', { textContent: recent.length ? 'Notifications, last 12 hours' : 'No notifications in the last 12 hours' }),
-      el('ul', { className: 'recent' }, ...recent.map(m => {
-        const title = m.title || detail(m) || 'Notification', more = m.title ? detail(m) : '';
-        return el('li', { className: m.priority >= 4 ? 'high' : '' }, el('b', { textContent: title }),
-          el('small', { textContent: [when(new Date(m.time)), more].filter(Boolean).join(' · ') }));
-      }))] : []));
-}
-
 function render() {
   const { status, gateway: g, history: h } = data;
-  renderLinks(); renderAlerts(); renderStatus(); renderCluster(); renderActivity(); renderIssues();
+  renderStatus(); renderCluster(); renderActivity(); renderIssues();
   for (const s of SPARKS) {
     s.number.textContent = s.value();
     s.box.className = s.check ? (status.state === 'down' ? 'bad' : '') : (g.updated && !g.ok ? 'old' : '');
@@ -646,7 +558,7 @@ async function load() {
   } catch {
     if (id !== request) return;
     lost = true;
-    if (data) { renderStatus(); renderAlerts(); }
+    if (data) renderStatus();
     else { $('state').textContent = 'No data'; $('hero').className = 'band stale'; $('updated').textContent = 'The dashboard server isn’t answering. Trying again every 10 seconds.'; document.title = '? Home network'; }
   }
   $('charts').classList.remove('loading');
@@ -660,6 +572,4 @@ for (const r in RANGES) $('ranges').append(el('button', { type: 'button', textCo
 load();
 setInterval(renderStatus, 1000);
 setInterval(() => { if (!document.hidden) load(); }, 10000);
-// The server says when alerts or notifications change, so the bell updates at once.
-if (window.EventSource) new EventSource('api/stream').onmessage = () => { if (!document.hidden) load(); };
 document.addEventListener('visibilitychange', () => { if (!document.hidden) { renderStatus(); load(); } });

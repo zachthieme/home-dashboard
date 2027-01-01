@@ -421,7 +421,7 @@ func (s *Server) data(w http.ResponseWriter, r *http.Request) {
 	now := time.Now()
 	hist, histOK := s.historyFor(r.Context(), key, now, rg.span, rg.step)
 	s.mu.Lock()
-	gw, cluster, repos, act, al := s.gw, s.cluster, slices.Clone(s.repos), s.act, s.alerts
+	gw, cluster, repos, act := s.gw, s.cluster, slices.Clone(s.repos), s.act
 	s.mu.Unlock()
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
@@ -436,13 +436,25 @@ func (s *Server) data(w http.ResponseWriter, r *http.Request) {
 		Links    []LinkGroup   `json:"links"`
 		Repos    []Repo        `json:"repos"`
 		Activity Activity      `json:"activity"`
-		Alerts   Alerts        `json:"alerts"`
-		Setup    bool          `json:"setup"` // there's a Setup tab
-		Runbooks bool          `json:"runbooks"`
-	}{now, int(rg.step.Seconds()), s.store.Status(), gw, cluster, hist, histOK, s.links, repos, act, al, s.setup != nil, s.runbooks != ""})
+	}{now, int(rg.step.Seconds()), s.store.Status(), gw, cluster, hist, histOK, s.links, repos, act})
 	if err != nil {
 		slog.Debug("send data", "err", err)
 	}
+}
+
+// header is what the bar at the top of every page shows.
+func (s *Server) header(w http.ResponseWriter, _ *http.Request) {
+	s.mu.Lock()
+	al := s.alerts
+	s.mu.Unlock()
+	w.Header().Set("Cache-Control", "no-store")
+	reply(w, http.StatusOK, struct {
+		Now      time.Time   `json:"now"`
+		Links    []LinkGroup `json:"links"`
+		Alerts   Alerts      `json:"alerts"`
+		Setup    bool        `json:"setup"`    // there's a Setup tab
+		Runbooks bool        `json:"runbooks"` // there's a Runbooks page
+	}{time.Now(), s.links, al, s.setup != nil, s.runbooks != ""})
 }
 
 // Handler returns the routes. /healthz reports on this process only: if it
@@ -454,6 +466,7 @@ func (s *Server) Handler() http.Handler {
 	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/data", s.data)
+	mux.HandleFunc("GET /api/header", s.header)
 	mux.HandleFunc("GET /api/stream", s.stream)
 	mux.HandleFunc("GET /metrics", s.metrics)
 	s.setupRoutes(mux)

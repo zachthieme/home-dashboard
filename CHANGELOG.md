@@ -14,6 +14,10 @@
 - [ops] Slots come from NetBox (`NETBOX_URL`, `NETBOX_TOKEN`), so moving a Pi there moves it on the page. `APPS` sets which apps are listed.
 
 **Improvements:**
+- [user] The top bar is the same on every page, with the bell and all the menus. Before, Setup and Runbooks had only some of the icons.
+- [user] The Runbooks page opens on what the lab is for, how changes are made and where to start. The text is `README.md` in the runbooks folder.
+- [user] The outage summary sits under "Online" and the last update, instead of below the graphs.
+- [internal] The top bar is one component, `header.js`, with its own data at `/api/header`. Alerts moved there from `/api/data`.
 - [user] The top bar has a home icon, then the bell and the menus. Setup is a gear on the right.
 - [ops] While a node or app is down, the cluster is read every 30 seconds instead of every 5 minutes, so the page shows it recovering.
 - [user] The pod count is gone from the cluster's heading; the apps and the attention strip say more.
