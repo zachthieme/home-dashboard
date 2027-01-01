@@ -60,3 +60,74 @@ test.describe('which Pis it offers', () => {
     await expect(page.locator('#form')).toBeHidden();
   });
 });
+
+// A check or an install of example-board-one, with these lines in its log, oldest first.
+// The page treats every state but done, failed, stopped and expired as going on.
+const BOARD = pi('example-board-one', '02:00:00:00:00:01');
+const job = (mode, state, lines, more) => ({
+  name: BOARD.name, mac: BOARD.mac, mode, state, deadline: unix(-600), disks: '',
+  log: lines.map((text, i) => ({ at: unix(600 - i * 60), text })), ...more,
+});
+
+test.describe('while it waits for a Pi, or writes to it', () => {
+  for (const [mode, kind, title] of [['install', 'an install', 'Installing on example-board-one'], ['check', 'a check', 'Checking example-board-one']]) {
+    test(`waiting to start ${kind}, it says to turn the Pi on, offers to stop, and hides the install part`, async ({ page, dash }) => {
+      await dash.open('setup.html', { 'api/setup': answer({ boards: [BOARD], job: job(mode, 'waiting', ['Waiting for the Pi to start from the network']) }) });
+      await expect(page.locator('#now-title')).toHaveText(title);
+      await expect(page.locator('#now-hint')).toContainText('Turn the Pi on now');
+      await expect(page.getByRole('button', { name: 'Stop waiting' })).toBeVisible();
+      await expect(page.locator('#install')).toBeHidden();
+    });
+  }
+
+  test('writing, it says to leave the power on, and offers neither to stop nor to install', async ({ page, dash }) => {
+    const writing = job('install', 'running', ['Waiting for the Pi to start from the network', 'Started the installer', 'Downloading Talos v1.12.0', 'Erasing /dev/nvme0n1']);
+    await dash.open('setup.html', { 'api/setup': answer({ boards: [BOARD], job: writing }) });
+    await expect(page.locator('#stages [aria-current="step"]')).toHaveText('Writing');
+    await expect(page.locator('#now-hint')).toHaveText('Leave the Pi’s power on until this is finished.');
+    await expect(page.locator('#now')).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Stop waiting' })).toBeHidden();
+    await expect(page.locator('#install')).toBeHidden();
+  });
+
+  test('during a check that is running, it says nothing is being written', async ({ page, dash }) => {
+    const checking = job('check', 'running', ['Waiting for the Pi to start from the network', 'Started the installer']);
+    await dash.open('setup.html', { 'api/setup': answer({ boards: [BOARD], job: checking }) });
+    await expect(page.locator('#now-title')).toHaveText('Checking example-board-one');
+    await expect(page.locator('#now-hint')).toHaveText('Nothing is being written.');
+  });
+});
+
+test.describe('after a check or an install', () => {
+  test("a finished install says so, and the next step is in Omni while the Pi isn't in the cluster", async ({ page, dash }) => {
+    const done = job('install', 'done', ['Waiting for the Pi to start from the network', 'Erasing /dev/nvme0n1', 'Talos is on it']);
+    await dash.open('setup.html', { 'api/setup': answer({ boards: [BOARD], job: done }) });
+    await expect(page.locator('#last-state')).toContainText('Finished');
+    await expect(page.locator('#next')).toBeVisible();
+    await expect(page.locator('#next')).toContainText('Talos is on example-board-one. Next, label it in Omni');
+  });
+
+  test('a finished install has no next step once the Pi is in the cluster', async ({ page, dash }) => {
+    const done = job('install', 'done', ['Waiting for the Pi to start from the network', 'Erasing /dev/nvme0n1', 'Talos is on it']);
+    await dash.open('setup.html', { 'api/setup': answer({ boards: [{ ...BOARD, inCluster: true }], job: done }) });
+    await expect(page.locator('#last-state')).toContainText('Finished');
+    await expect(page.locator('#next')).toBeHidden();
+  });
+
+  for (const [mode, state, shown] of [['check', 'done', 'Finished'], ['install', 'stopped', 'Stopped'], ['check', 'stopped', 'Stopped']]) {
+    test(`a ${mode} that's ${state} says ${shown}, and has no next step`, async ({ page, dash }) => {
+      await dash.open('setup.html', { 'api/setup': answer({ boards: [BOARD], job: job(mode, state, ['Waiting for the Pi to start from the network', 'The last line']) }) });
+      await expect(page.locator('#last-state')).toContainText(shown);
+      await expect(page.locator('#next')).toBeHidden();
+    });
+  }
+
+  for (const [state, shown] of [['failed', 'Failed'], ['expired', 'Gave up']]) {
+    test(`one that's ${state} says ${shown}, and its last log line is what's next`, async ({ page, dash }) => {
+      const lines = ['Waiting for the Pi to start from the network', 'It has several drives, so pick one'];
+      await dash.open('setup.html', { 'api/setup': answer({ boards: [BOARD], job: job('install', state, lines) }) });
+      await expect(page.locator('#last-state')).toContainText(shown);
+      await expect(page.locator('#next')).toHaveText('example-board-one: It has several drives, so pick one');
+    });
+  }
+});
