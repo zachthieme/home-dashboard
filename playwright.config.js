@@ -13,6 +13,7 @@ function browser() {
 module.exports = defineConfig({
   testDir: 'tests/pages',
   fullyParallel: true,
+  workers: 4, // several agents can run these at once on one machine
   forbidOnly: true,
   reporter: 'list',
   timeout: 15_000,
