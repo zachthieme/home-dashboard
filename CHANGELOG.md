@@ -19,6 +19,7 @@
 - [ops] `make release` also runs `govulncheck` (the new `make vuln`), and doesn't push if it finds a vulnerability the code can reach or can't run. `govulncheck` is pinned to v1.11.0 and needs no install (#1).
 
 **Infrastructure:**
+- [internal] `make test-pages` opens every page in Chromium with made-up data, at the widths of a phone and a desktop, and checks for script errors, sideways scrolling and lists that open outside the window. `make release` and vetinari run it too, so a release now needs Node and Chromium (#13).
 - [ops] `make publish` builds and publishes the image from the Mac or Linux, so a release doesn't depend on GitHub Actions. It makes the same tags and platforms as GitHub's build, only from the newest commit on GitHub's `main`.
 
 **Testing:**

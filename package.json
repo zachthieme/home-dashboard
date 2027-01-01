@@ -1,0 +1,8 @@
+{
+  "name": "home-dashboard-page-tests",
+  "description": "Only for make test-pages. The dashboard itself doesn't use Node.",
+  "private": true,
+  "devDependencies": {
+    "@playwright/test": "1.66.1"
+  }
+}

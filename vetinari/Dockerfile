@@ -49,6 +49,9 @@ RUN npm install -g @mariozechner/pi-coding-agent @openai/codex @github/copilot
 COPY --from=golang:1.26.12-bookworm /usr/local/go /usr/local/go
 COPY --from=golangci/golangci-lint:v2.12.2 /usr/bin/golangci-lint /usr/local/bin/golangci-lint
 ENV PATH="/usr/local/go/bin:/home/agent/go/bin:$PATH"
+# The browser for `make test-pages`.
+RUN apt-get update && apt-get install -y --no-install-recommends chromium \
+  && rm -rf /var/lib/apt/lists/*
 # ------------------------------------------------------------------------------
 
 ARG AGENT_UID=1000
