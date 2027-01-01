@@ -10,6 +10,7 @@
 - [user] The Setup tab links to the runbooks whenever the Runbooks page is on, including when they come from `RUNBOOKS_REPO` without `RUNBOOKS_DIR` (#8).
 - [user] Without `METRICS_URL`, the page says the charts and temperatures need it, rather than that VictoriaMetrics can't be read (#8).
 - [user] A machine outside the cluster with no temperature says the temperature needs `METRICS_URL` when it isn't set, or can't be read from VictoriaMetrics right now, instead of "It isn't monitored yet." That message now shows only when the metrics were read and have nothing for it (#10).
+- [user] The bell no longer lists notifications older than 12 hours when no new one has arrived since; with none left, it says there are none in the last 12 hours (#12).
 
 **Security:**
 - [ops] The dashboard needs Go 1.26.12 or newer to build, which fixes 20 vulnerabilities in Go's standard library that it could reach with Go 1.26.5. An older Go on the Mac downloads it by itself, and the image build fails rather than use an older builder (#1).
