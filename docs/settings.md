@@ -1,6 +1,6 @@
 # Settings
 
-Every setting is an environment variable. Leave one out, or set it to nothing, and its default is used. A part of the page whose setting isn't there is left out.
+Every setting is an environment variable. Leave one out, or set it to nothing, and its default is used. Most parts of the page whose setting isn't there are left out. The charts aren't: without `METRICS_URL` the History section stays, with empty charts, and without `UNIFI_API_KEY` the traffic and gateway load charts stay, empty.
 
 What each part shows, and what happens when its source fails, is in [how it works](how-it-works.md).
 
@@ -16,7 +16,7 @@ What each part shows, and what happens when its source fails, is in [how it work
 | Variable | Default | What it does |
 |---|---|---|
 | `PROBE_TARGETS` | `1.1.1.1:443 8.8.8.8:443 9.9.9.9:443` | The public servers to connect to, separated by spaces |
-| `GATEWAY_ADDR` | `10.0.0.1:443` | The gateway, checked too, to tell [an outage](how-it-works.md#outage) from a fault inside the network |
+| `GATEWAY_ADDR` | `10.0.0.1:443` | The gateway, tried only when none of the public servers answers, to tell [an outage](how-it-works.md#outage) from a fault inside the network |
 
 ## UniFi
 
@@ -37,7 +37,7 @@ What each part shows, and what happens when its source fails, is in [how it work
 
 | Variable | Default | What it does |
 |---|---|---|
-| `METRICS_URL` | none | Where the charts' history is read from: VictoriaMetrics or another server with the Prometheus query API, such as `http://vmsingle:8428`. Without it there are no charts. |
+| `METRICS_URL` | none | Where the charts' history is read from: VictoriaMetrics or another server with the Prometheus query API, such as `http://vmsingle:8428`. Without it the History section stays, with empty charts. The machines' temperatures, and [the other numbers that come only from VictoriaMetrics](how-it-works.md#where-the-data-comes-from), need it too. |
 
 ## NetBox and the tray
 
@@ -65,7 +65,7 @@ Either `RUNBOOKS_REPO` or `RUNBOOKS_DIR` turns on [the Runbooks page](how-it-wor
 
 | Variable | Default | What it does |
 |---|---|---|
-| `RUNBOOKS_REPO` | none | `owner/name` whose runbooks and top-level `CHANGELOG.md` the Runbooks page reads from GitHub. `GITHUB_TOKEN` then needs read-only `Contents` on it. |
+| `RUNBOOKS_REPO` | none | `owner/name` whose runbooks the Runbooks page reads from GitHub. The token it needs is under [GitHub](#github). |
 | `RUNBOOKS_PATH` | `runbooks` | The folder in `RUNBOOKS_REPO` that holds the runbooks |
 | `RUNBOOKS_DIR` | none | A folder of Markdown files for the Runbooks page, used when `RUNBOOKS_REPO` isn't set or hasn't been read yet |
 | `RUNBOOKS_URL` | none | That folder's web address, ending in `/`, such as `https://github.com/you/repo/blob/main/runbooks/`: where "Edit on GitHub" and links to other files go |
