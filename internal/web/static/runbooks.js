@@ -38,7 +38,7 @@ function show(moved) {
     else a.removeAttribute('aria-current');
   }
   $('book').hidden = !book;
-  $('again').hidden = !words().length;
+  $('to-results').hidden = !words().length;
   $('pick').hidden = !!book || !(data.books.length || data.intro);
   if (!book) return;
   if ($('book').dataset.name !== book.name) {
@@ -133,7 +133,7 @@ $('find').addEventListener('keydown', e => {
   if (e.key === 'Enter') $('hits').querySelector('li a, h3 a')?.click();
   if (e.key === 'Escape') { $('find').value = ''; if (data) search(); }
 });
-$('again').addEventListener('click', () => { search(); window.scrollTo(0, 0); $('find').focus(); });
+$('to-results').addEventListener('click', () => { search(); window.scrollTo(0, 0); $('find').focus(); });
 // The link to the page that's already open doesn't change the address, so it's handled here.
 $('results').addEventListener('click', e => { const a = e.target.closest('a'); if (a && a.hash === location.hash) { e.preventDefault(); show(true); } });
 document.addEventListener('keydown', e => {

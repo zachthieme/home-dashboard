@@ -285,7 +285,7 @@ details > summary::before { content: ""; flex: none; width: 7px; height: 7px; ma
 #hits section { margin-top: 26px; } #hits h3 { font-size: 21px; } #hits h3 a { color: inherit; text-decoration: none; } #hits h3 a:hover { text-decoration: underline; }
 #hits li a { display: block; margin-top: 8px; padding: 10px 14px; border-left: 4px solid var(--teal); background: #fff; color: inherit; line-height: 1.4; text-decoration: none; overflow-wrap: anywhere; } #hits li a:hover { background: var(--track); }
 #hits small { display: block; color: var(--ink-2); font-size: 13px; }
-#hits section > button, #again { color: var(--teal); font-weight: 500; text-decoration: underline; text-underline-offset: 4px; }
+#hits section > button, #to-results { color: var(--teal); font-weight: 500; text-decoration: underline; text-underline-offset: 4px; }
 mark { background: #ffd0a1; color: inherit; }
 .hit { background: #ffe6cd; box-shadow: 0 0 0 6px #ffe6cd; }
 #open-issues { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); gap: 28px; margin-top: 24px; }
