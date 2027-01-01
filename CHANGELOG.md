@@ -1,5 +1,14 @@
 # Changelog
 
+### Collected changes — January 1, 2027
+
+**Improvements:**
+- [internal] UniFi, the cluster, Alertmanager, the NetBox tray, GitHub issues, runbooks and contributions are all read by one tested loop, which logs only when reads start or stop failing. Intervals and log messages are unchanged. Notifications that arrive during the 2-second pause before an early alerts read no longer cause a second read, and a UniFi devices read cut short by shutdown is no longer stored (#3).
+
+**Security:**
+- [ops] The dashboard needs Go 1.26.12 or newer to build, which fixes 20 vulnerabilities in Go's standard library that it could reach with Go 1.26.5. An older Go on the Mac downloads it by itself, and the image build fails rather than use an older builder (#1).
+- [ops] `make release` also runs `govulncheck` (the new `make vuln`), and doesn't push if it finds a vulnerability the code can reach or can't run. `govulncheck` is pinned to v1.11.0 and needs no install (#1).
+
 ### Collected changes — December 31, 2026
 
 **New features:**
