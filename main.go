@@ -251,6 +251,62 @@ func resume(ctx context.Context, h *history.Client, st *store.Store) {
 	}
 }
 
+// A pollLoop reads one source until its context ends: once at the start, then
+// every so often. It logs when reads start failing and when they work again,
+// not on every read.
+type pollLoop struct {
+	every     time.Duration // from the start of one read to the start of the next
+	failing   string        // warned, with the error, when reads start failing
+	again     string        // logged when they work again
+	againArgs []any         // added to again
+	log       *slog.Logger  // nil is slog.Default()
+}
+
+// run calls read, which stores what it finds, until ctx ends. A read that
+// ctx ends during logs nothing.
+func (p pollLoop) run(ctx context.Context, read func() error) {
+	p.runPaced(ctx, func() (time.Duration, error) { return 0, read() })
+}
+
+// runPaced is run for a source that picks its own wait: read returns how long
+// to wait for the next read, counted from when it returns, or 0 for every.
+func (p pollLoop) runPaced(ctx context.Context, read func() (time.Duration, error)) {
+	log := p.log
+	if log == nil {
+		log = slog.Default()
+	}
+	tick := time.NewTicker(p.every)
+	defer tick.Stop()
+	failing := false
+	var wait time.Duration
+	for {
+		if wait > 0 {
+			tick.Reset(p.every) // back to every, counted from this read
+		}
+		var err error
+		wait, err = read()
+		if ctx.Err() != nil {
+			return
+		}
+		switch {
+		case err != nil && !failing: // log the change, not every read
+			log.Warn(p.failing, "err", err)
+		case err == nil && failing:
+			log.Info(p.again, p.againArgs...)
+		}
+		failing = err != nil
+		var next <-chan time.Time = tick.C
+		if wait > 0 {
+			next = time.After(wait)
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-next:
+		}
+	}
+}
+
 // pollUnifi reads the console until ctx ends.
 func pollUnifi(ctx context.Context, c *unifi.Client, srv *web.Server) {
 	tick := time.NewTicker(unifiEvery)
