@@ -260,8 +260,9 @@ type pollLoop struct {
 	log       *slog.Logger  // nil is slog.Default()
 }
 
-// pollSettle is how long a woken pollLoop waits before it reads: notifications
-// come in bursts, and one read after the burst is enough.
+// pollSettle is how long a woken pollLoop waits before it reads, so the source
+// has caught up with the notification. A poke never restarts a pause that has
+// begun, so a steady stream of them can't hold reads off.
 const pollSettle = 2 * time.Second
 
 // A pollWaker asks a pollLoop to read again early. Make one with newPollWaker.
@@ -269,8 +270,9 @@ type pollWaker chan struct{}
 
 func newPollWaker() pollWaker { return make(pollWaker, 1) }
 
-// poke wakes the loop, or does nothing if it's already been woken: it never
-// waits for the loop.
+// poke wakes the loop, or does nothing if a wake-up is already waiting: it
+// never waits for the loop. Every poke is followed by a read at least
+// pollSettle later, unless the loop is stopping.
 func (w pollWaker) poke() {
 	select {
 	case w <- struct{}{}:
@@ -325,10 +327,8 @@ func (p pollLoop) runPaced(ctx context.Context, read func() (time.Duration, erro
 				return
 			case <-time.After(pollSettle):
 			}
-			select {
-			case <-p.wake: // part of the same burst: this read covers it
-			default:
-			}
+			// A poke during the pause stays waiting, so it gets a read
+			// after its own pause, once this one is done.
 		}
 	}
 }
