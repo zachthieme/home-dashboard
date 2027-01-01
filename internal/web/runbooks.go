@@ -9,10 +9,19 @@ import (
 	"strings"
 )
 
-// EnableRunbooks turns on the Runbooks page. dir holds Markdown files; source is
-// the web address of their folder, for the links in them that leave it.
+// EnableRunbooks turns on the Runbooks page. dir holds Markdown files, and is
+// used until SetRunbooks is called (it may be empty); source is the web address
+// of their folder, for the links in them that leave it.
 func (s *Server) EnableRunbooks(dir, source string) {
-	s.runbooks, s.runbookSource = dir, source
+	s.runbooksOn, s.runbooks, s.runbookSource = true, dir, source
+}
+
+// SetRunbooks gives the runbooks as read from elsewhere, such as GitHub: file
+// name to Markdown. From then on the folder isn't read.
+func (s *Server) SetRunbooks(files map[string]string) {
+	s.mu.Lock()
+	s.fetched = files
+	s.mu.Unlock()
 }
 
 // SetChangelog gives the dashboard's own changelog, as Markdown.
@@ -35,14 +44,26 @@ func readRunbooks(dir string) ([]Runbook, error) {
 	if err != nil {
 		return nil, err
 	}
-	books := []Runbook{}
+	texts := map[string]string{}
 	for _, f := range files {
 		b, err := os.ReadFile(f)
 		if err != nil {
 			return nil, err
 		}
-		name := strings.TrimSuffix(filepath.Base(f), ".md")
-		text := strings.TrimSpace(string(b))
+		texts[filepath.Base(f)] = string(b)
+	}
+	return parseRunbooks(texts), nil
+}
+
+// parseRunbooks turns Markdown files, by file name, into runbooks sorted by title.
+func parseRunbooks(texts map[string]string) []Runbook {
+	books := []Runbook{}
+	for file, text := range texts {
+		if !strings.HasSuffix(file, ".md") {
+			continue
+		}
+		name := strings.TrimSuffix(file, ".md")
+		text = strings.TrimSpace(text)
 		title := name
 		if t, ok := strings.CutPrefix(text, "# "); ok {
 			title, text, _ = strings.Cut(t, "\n")
@@ -50,7 +71,7 @@ func readRunbooks(dir string) ([]Runbook, error) {
 		books = append(books, Runbook{name, strings.TrimSpace(title), strings.TrimSpace(text)})
 	}
 	slices.SortFunc(books, func(a, b Runbook) int { return strings.Compare(strings.ToLower(a.Title), strings.ToLower(b.Title)) })
-	return books, nil
+	return books
 }
 
 // Two files in the folder aren't runbooks: the one shown before a runbook is
@@ -71,10 +92,22 @@ func take(books []Runbook, name string) (*Runbook, []Runbook) {
 }
 
 func (s *Server) runbookList(w http.ResponseWriter, _ *http.Request) {
-	books, err := readRunbooks(s.runbooks)
-	if err != nil {
-		slog.Warn("read runbooks", "err", err)
-		problem(w, http.StatusInternalServerError, "The runbooks can't be read.")
+	s.mu.Lock()
+	fetched := s.fetched
+	s.mu.Unlock()
+	var books []Runbook
+	switch {
+	case fetched != nil:
+		books = parseRunbooks(fetched)
+	case s.runbooks != "":
+		var err error
+		if books, err = readRunbooks(s.runbooks); err != nil {
+			slog.Warn("read runbooks", "err", err)
+			problem(w, http.StatusInternalServerError, "The runbooks can't be read.")
+			return
+		}
+	default:
+		problem(w, http.StatusServiceUnavailable, "The runbooks haven't been read from GitHub yet.")
 		return
 	}
 	intro, books := take(books, introName)

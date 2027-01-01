@@ -166,10 +166,12 @@ type Server struct {
 	links   []LinkGroup
 	setup   *setup // nil: no Setup tab
 
-	runbooks, runbookSource string // folder and its web address; no folder, no Runbooks page
+	runbooksOn              bool   // there's a Runbooks page
+	runbooks, runbookSource string // folder (may be empty) and the runbooks' web address
 	changelog               string // the dashboard's own
 
 	mu       sync.Mutex
+	fetched  map[string]string // runbooks read from GitHub, by file name; nil: use the folder
 	gw       Gateway
 	devices  []unifi.Device
 	devOK    bool
@@ -455,7 +457,7 @@ func (s *Server) header(w http.ResponseWriter, _ *http.Request) {
 		Alerts   Alerts      `json:"alerts"`
 		Setup    bool        `json:"setup"`    // there's a Setup tab
 		Runbooks bool        `json:"runbooks"` // there's a Runbooks page
-	}{time.Now(), s.links, al, s.setup != nil, s.runbooks != ""})
+	}{time.Now(), s.links, al, s.setup != nil, s.runbooksOn})
 }
 
 // Handler returns the routes. /healthz reports on this process only: if it
@@ -471,7 +473,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/stream", s.stream)
 	mux.HandleFunc("GET /metrics", s.metrics)
 	s.setupRoutes(mux)
-	if s.runbooks != "" {
+	if s.runbooksOn {
 		mux.HandleFunc("GET /api/runbooks", s.runbookList)
 	}
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte("ok\n")) })

@@ -1,8 +1,10 @@
-// Package github reads open issues, and how much someone contributed each day.
+// Package github reads open issues, how much someone contributed each day, and
+// Markdown files from a repository.
 package github
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -13,6 +15,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -58,6 +61,9 @@ type Issues struct {
 type Client struct {
 	api, web, token string
 	http            *http.Client
+
+	mu    sync.Mutex
+	files map[string]cached // by path, for Markdown
 }
 
 // New returns a client. Without a token it only sees public repositories.
@@ -203,5 +209,85 @@ func parseContributions(page string) (Contributions, error) {
 		return Contributions{}, errors.New("GitHub's contribution page has changed: no days in it")
 	}
 	slices.SortFunc(out.Days, func(a, b Day) int { return strings.Compare(a.Date, b.Date) }) // the page goes by weekday
+	return out, nil
+}
+
+// file is a file as GitHub's contents API describes it.
+type file struct {
+	Name     string `json:"name"`
+	Path     string `json:"path"`
+	Type     string `json:"type"`
+	SHA      string `json:"sha"`
+	Content  string `json:"content"`
+	Encoding string `json:"encoding"`
+}
+
+// cached is a file's text, with the version it was read at.
+type cached struct{ sha, text string }
+
+func contentsPath(repo, path string) string {
+	parts := strings.Split(strings.Trim(path, "/"), "/")
+	for i, p := range parts {
+		parts[i] = url.PathEscape(p)
+	}
+	return fmt.Sprintf("/repos/%s/contents/%s", repo, strings.Join(parts, "/"))
+}
+
+// read returns the text of the file at path in repo.
+func (c *Client) read(ctx context.Context, repo, path string) (cached, error) {
+	var f file
+	if err := c.call(ctx, contentsPath(repo, path), &f); err != nil {
+		return cached{}, fmt.Errorf("read %s: %w", path, err)
+	}
+	if f.Type != "file" || f.Encoding != "base64" {
+		return cached{}, fmt.Errorf("read %s: not a file GitHub sent whole", path)
+	}
+	b, err := base64.StdEncoding.DecodeString(strings.ReplaceAll(f.Content, "\n", ""))
+	if err != nil {
+		return cached{}, fmt.Errorf("read %s: %w", path, err)
+	}
+	return cached{f.SHA, string(b)}, nil
+}
+
+// Markdown reads the Markdown files in dir of repo, and the extra files (such as
+// "CHANGELOG.md" at the top), keyed by file name. A file in dir that hasn't
+// changed since the last call isn't downloaded again.
+func (c *Client) Markdown(ctx context.Context, repo, dir string, extra ...string) (map[string]string, error) {
+	var list []file
+	if err := c.call(ctx, contentsPath(repo, dir), &list); err != nil {
+		return nil, fmt.Errorf("list %s of %s: %w", dir, repo, err)
+	}
+	c.mu.Lock()
+	known := c.files
+	c.mu.Unlock()
+	fresh := map[string]cached{}
+	out := map[string]string{}
+	for _, f := range list {
+		if f.Type != "file" || !strings.HasSuffix(f.Name, ".md") {
+			continue
+		}
+		got, ok := known[f.Path]
+		if !ok || got.sha != f.SHA {
+			var err error
+			if got, err = c.read(ctx, repo, f.Path); err != nil {
+				return nil, err
+			}
+		}
+		fresh[f.Path], out[f.Name] = got, got.text
+	}
+	for _, p := range extra {
+		got, err := c.read(ctx, repo, p)
+		if err != nil {
+			return nil, err
+		}
+		_, name, _ := strings.Cut("/"+p, "/")
+		if i := strings.LastIndex(name, "/"); i >= 0 {
+			name = name[i+1:]
+		}
+		out[name] = got.text
+	}
+	c.mu.Lock()
+	c.files = fresh
+	c.mu.Unlock()
 	return out, nil
 }

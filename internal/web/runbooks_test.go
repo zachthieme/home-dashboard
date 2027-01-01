@@ -64,3 +64,28 @@ func TestRunbooks(t *testing.T) {
 		}
 	}
 }
+
+func TestRunbooksFromGitHub(t *testing.T) {
+	s := New(store.New(), nil, nil, false, false, nil, "")
+	s.EnableRunbooks("", "https://git.example/runbooks/")
+	get := func() *httptest.ResponseRecorder {
+		w := httptest.NewRecorder()
+		s.Handler().ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/api/runbooks", nil))
+		return w
+	}
+	if w := get(); w.Code != http.StatusServiceUnavailable {
+		t.Errorf("before GitHub is read: %d, want 503", w.Code)
+	}
+	s.SetRunbooks(map[string]string{"b.md": "# Beta\n\nStep.", "CHANGELOG.md": "# Changelog\n\nNew.", "x.txt": "no"})
+	var got struct {
+		Books   []Runbook
+		Changes []Runbook
+	}
+	w := get()
+	if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil || w.Code != http.StatusOK {
+		t.Fatalf("%d %v", w.Code, err)
+	}
+	if !slices.Equal(got.Books, []Runbook{{"b", "Beta", "Step."}}) || len(got.Changes) != 1 || got.Changes[0].Text != "New." {
+		t.Errorf("got %+v", got)
+	}
+}

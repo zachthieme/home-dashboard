@@ -3,6 +3,7 @@
 ### Collected changes — December 31, 2026
 
 **New features:**
+- [ops] The Runbooks page can read the runbooks and the lab's changelog straight from GitHub (`RUNBOOKS_REPO`), every 5 minutes, so a pushed change shows without rendering or syncing anything. Unchanged files aren't downloaded again; if GitHub can't be read, the last copy stays. The token needs read-only Contents on that repo.
 - [ops] A Setup tab installs Talos on a Pi over the network, or checks its drives first, and shows the progress. Starting needs a password.
 - [ops] The Setup tab can scan the network into NetBox right away.
 - [ops] After an install, the Setup tab says that NetBox is updated by itself once the Pi joins the cluster.

@@ -121,7 +121,11 @@ func run() error {
 			srv.EnableSetup(installer, scanner, nil)
 		}
 	}
-	if dir := env("RUNBOOKS_DIR", ""); dir != "" {
+	// Runbooks come from GitHub when RUNBOOKS_REPO is set ("owner/name", the
+	// runbooks/ folder and CHANGELOG.md at the top), else from RUNBOOKS_DIR. With
+	// both, the folder is shown until GitHub has been read.
+	runbookRepo := env("RUNBOOKS_REPO", "")
+	if dir := env("RUNBOOKS_DIR", ""); dir != "" || runbookRepo != "" {
 		srv.EnableRunbooks(dir, env("RUNBOOKS_URL", ""))
 		srv.SetChangelog(changelog)
 	}
@@ -161,6 +165,17 @@ func run() error {
 			pollGitHub(ctx, repo, func() error {
 				found, err := gh.Issues(ctx, repo)
 				srv.SetIssues(time.Now(), repo, found, err)
+				return err
+			})
+		})
+	}
+	if runbookRepo != "" {
+		wg.Go(func() {
+			pollGitHub(ctx, "runbooks", func() error {
+				files, err := gh.Markdown(ctx, runbookRepo, env("RUNBOOKS_PATH", "runbooks"), "CHANGELOG.md")
+				if err == nil {
+					srv.SetRunbooks(files) // on a failure, keep what was read last
+				}
 				return err
 			})
 		})
