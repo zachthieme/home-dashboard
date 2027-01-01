@@ -148,15 +148,7 @@ func run() error {
 		if nb != nil {
 			tray := env("NETBOX_TRAY", "Pi tray")
 			srv.WatchTray()
-			wg.Go(func() {
-				poll(ctx, "NetBox", trayEvery, func() error {
-					slots, err := nb.Slots(ctx, tray)
-					if ctx.Err() == nil {
-						srv.SetTray(time.Now(), slots, err)
-					}
-					return err
-				})
-			})
+			wg.Go(func() { pollTray(ctx, nb, tray, srv) })
 		}
 	}
 	gh := github.New(env("GITHUB_API_URL", "https://api.github.com"), env("GITHUB_TOKEN", ""))
@@ -395,6 +387,17 @@ func pollCluster(ctx context.Context, c *kube.Client, hist *history.Client, apps
 			return kubeRecheck, err
 		}
 		return kubeEvery, nil // counted from the end of this read, like the recheck
+	})
+}
+
+// pollTray reads from NetBox where the machines sit in tray until ctx ends.
+func pollTray(ctx context.Context, nb *netbox.Client, tray string, srv *web.Server) {
+	poll(ctx, "NetBox", trayEvery, func() error {
+		slots, err := nb.Slots(ctx, tray)
+		if ctx.Err() == nil {
+			srv.SetTray(time.Now(), slots, err)
+		}
+		return err
 	})
 }
 

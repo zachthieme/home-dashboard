@@ -21,6 +21,7 @@ import (
 	"github.com/zachthieme/home-dashboard/internal/fleet"
 	"github.com/zachthieme/home-dashboard/internal/history"
 	"github.com/zachthieme/home-dashboard/internal/kube"
+	"github.com/zachthieme/home-dashboard/internal/netbox"
 	"github.com/zachthieme/home-dashboard/internal/store"
 	"github.com/zachthieme/home-dashboard/internal/unifi"
 	"github.com/zachthieme/home-dashboard/internal/web"
@@ -1088,5 +1089,132 @@ func TestPollAlertsStopsWithoutStoringAReadCutShort(t *testing.T) {
 		stop()
 		checkAlerts(t, srv, c.start, true, "First", 0)
 		checkLogs(t, logs)
+	})
+}
+
+// The tray.
+
+const trayPath = "/api/dcim/device-bays/"
+
+// trayBays is NetBox's answer for a tray with pi1 in its first bay, and
+// whatever's given in its second.
+func trayBays(second string) sourceAnswer {
+	return ok(fmt.Sprintf(`{"results":[{"name":"Bay 1","installed_device":{"name":"pi1"}},{"name":"Bay 2","installed_device":{"name":%q}}]}`, second))
+}
+
+// startPollTray starts pollTray, in the bubble, on f. The page is told that
+// the tray is read, as run tells it.
+func startPollTray(f *fakeSource) (*web.Server, func()) {
+	nb := netbox.New(f.URL, "", "")
+	srv := web.New(store.New(), nil, nil, false, true, nil, "")
+	srv.WatchTray()
+	return srv, startPolling(func(ctx context.Context) { pollTray(ctx, nb, "Pi tray", srv) })
+}
+
+func checkTray(t *testing.T, srv *web.Server, start time.Time, wantOK bool, wantSecond string, wantUpdated time.Duration) {
+	t.Helper()
+	_, c := shownData(t, srv)
+	tr := c.Tray
+	want := []netbox.Slot{{Number: 1, Device: "pi1"}, {Number: 2, Device: wantSecond}}
+	if tr.OK != wantOK || !slices.Equal(tr.Slots, want) || !tr.Updated.Equal(start.Add(wantUpdated)) {
+		t.Errorf("the page has the tray ok=%v slots %v updated %v after the start, want ok=%v slots %v updated %v after",
+			tr.OK, tr.Slots, tr.Updated.Sub(start), wantOK, want, wantUpdated)
+	}
+}
+
+func TestPollTrayReadsNetBoxEveryFiveMinutes(t *testing.T) {
+	f := startFakeSource(t, false, "")
+	synctest.Test(t, func(t *testing.T) {
+		logs := captureSourceLogs(t)
+		f.set(trayPath, trayBays("pi2"))
+		srv, stop := startPollTray(f)
+		defer stop()
+		c := startSourceClock(f)
+		checkTray(t, srv, c.start, true, "pi2", 0)
+
+		f.set(trayPath, broken)
+		c.until(10 * time.Minute)
+		checkTray(t, srv, c.start, false, "pi2", 0) // the last layout, marked as stale
+		checkLogs(t, logs, "WARN can't read NetBox err")
+
+		f.set(trayPath, trayBays("pi3"))
+		c.until(15 * time.Minute)
+		want := []time.Duration{0, 5 * time.Minute, 10 * time.Minute, 15 * time.Minute}
+		if got := f.readsOf(trayPath); !slices.Equal(got, want) {
+			t.Errorf("read the tray at %v, want %v", got, want)
+		}
+		checkTray(t, srv, c.start, true, "pi3", 15*time.Minute)
+		checkLogs(t, logs, "WARN can't read NetBox err", "INFO reading NetBox again")
+	})
+}
+
+func TestPollTrayStopsWithoutStoringAReadCutShort(t *testing.T) {
+	f := startFakeSource(t, false, "")
+	synctest.Test(t, func(t *testing.T) {
+		logs := captureSourceLogs(t)
+		f.set(trayPath, trayBays("pi2"))
+		srv, stop := startPollTray(f)
+		c := startSourceClock(f)
+
+		f.set(trayPath, held)
+		c.sleepUntil(5 * time.Minute)
+		<-f.held
+		stop()
+		checkTray(t, srv, c.start, true, "pi2", 0)
+		checkLogs(t, logs)
+	})
+}
+
+// poll and pollGitHub take the read as a function.
+
+// scriptedReads is a read that returns each of results in turn, then nil,
+// noting when it's called.
+type scriptedReads struct {
+	start   time.Time
+	results []error
+	at      []time.Duration
+}
+
+func (s *scriptedReads) read() error {
+	s.at = append(s.at, time.Since(s.start))
+	if len(s.results) == 0 {
+		return nil
+	}
+	err := s.results[0]
+	s.results = s.results[1:]
+	return err
+}
+
+func TestPollLogsWhatItCantRead(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		logs := captureSourceLogs(t)
+		down := errors.New("down")
+		s := &scriptedReads{start: time.Now(), results: []error{nil, down, down, nil, nil}}
+		stop := startPolling(func(ctx context.Context) { poll(ctx, "the thing", 3*time.Minute, s.read) })
+		time.Sleep(14 * time.Minute)
+		synctest.Wait()
+		stop()
+		want := []time.Duration{0, 3 * time.Minute, 6 * time.Minute, 9 * time.Minute, 12 * time.Minute}
+		if !slices.Equal(s.at, want) {
+			t.Errorf("read at %v, want %v", s.at, want)
+		}
+		checkLogs(t, logs, "WARN can't read the thing err", "INFO reading the thing again")
+	})
+}
+
+func TestPollGitHubReadsEveryFiveMinutesAndLogsWhat(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		logs := captureSourceLogs(t)
+		down := errors.New("down")
+		s := &scriptedReads{start: time.Now(), results: []error{nil, down, down, nil, nil}}
+		stop := startPolling(func(ctx context.Context) { pollGitHub(ctx, "runbooks", s.read) })
+		time.Sleep(24 * time.Minute)
+		synctest.Wait()
+		stop()
+		want := []time.Duration{0, 5 * time.Minute, 10 * time.Minute, 15 * time.Minute, 20 * time.Minute}
+		if !slices.Equal(s.at, want) {
+			t.Errorf("read at %v, want %v", s.at, want)
+		}
+		checkLogs(t, logs, "WARN can't read from GitHub err", "INFO reading from GitHub again what=runbooks")
 	})
 }
