@@ -612,8 +612,9 @@ func checkDevices(t *testing.T, srv *web.Server, want string) {
 	m := shownMetrics(t, srv)
 	var got []string
 	for line := range strings.Lines(m) {
-		if name, found := strings.CutPrefix(line, `unifi_device_connected{name="`); found {
-			got = append(got, name[:strings.Index(name, `"`)])
+		if rest, found := strings.CutPrefix(line, `unifi_device_connected{name="`); found {
+			name, _, _ := strings.Cut(rest, `"`)
+			got = append(got, name)
 		}
 	}
 	switch {
@@ -818,8 +819,16 @@ func checkCluster(t *testing.T, srv *web.Server, start time.Time, want clusterSh
 		got.app = c.Apps[0].Status
 	}
 	if got != want {
-		t.Errorf("the page has the cluster as %+v, want %+v", got, want)
+		t.Errorf("the page has the cluster as %v, want %v", got, want)
 	}
+}
+
+func (c clusterShown) String() string {
+	updated := "never"
+	if c.updated != never {
+		updated = c.updated.String() + " after the start"
+	}
+	return fmt.Sprintf("{ok=%v updated %s, metrics ok=%v, pi1 ready=%v, Web %q}", c.ok, updated, c.metricsOK, c.nodeReady, c.app)
 }
 
 // never is when the page has something as updated, if it never was.
