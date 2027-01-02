@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"slices"
 	"strings"
 	"sync"
@@ -316,6 +317,7 @@ type fakeSource struct {
 	mu      sync.Mutex
 	answers map[string]sourceAnswer
 	asked   []string
+	queries []url.Values // each request's query, in the order of asked
 	// held gets a path when a request for it arrives that is held open until
 	// it's cut short. It's made outside the bubble, as the server is.
 	held chan string
@@ -367,6 +369,7 @@ func (f *fakeSource) serve(w http.ResponseWriter, r *http.Request) {
 	path := strings.TrimPrefix(r.URL.Path, f.trim)
 	f.mu.Lock()
 	f.asked = append(f.asked, path)
+	f.queries = append(f.queries, r.URL.Query())
 	a, found := f.answers[path]
 	f.mu.Unlock()
 	switch {
@@ -396,6 +399,19 @@ func (f *fakeSource) note(at time.Duration) {
 		f.visits = append(f.visits, sourceVisit{at, slices.Clone(f.asked[f.seen:])})
 		f.seen = len(f.asked)
 	}
+}
+
+// queriesOf is the query of each request f has had for path.
+func (f *fakeSource) queriesOf(path string) []url.Values {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var out []url.Values
+	for i, p := range f.asked {
+		if p == path {
+			out = append(out, f.queries[i])
+		}
+	}
+	return out
 }
 
 // visited is what f was asked for, and when, as "5m0s /a /b".
@@ -1171,13 +1187,18 @@ func trayBays(second string) sourceAnswer {
 	return ok(fmt.Sprintf(`{"results":[{"name":"Bay 1","installed_device":{"name":"pi1"}},{"name":"Bay 2","installed_device":{"name":%q}}]}`, second))
 }
 
-// startPollTray starts pollTray, in the bubble, on f. The page is told that
-// the tray is read, as run tells it.
+// startPollTray starts pollTray, in the bubble, on f and the tray "Pi tray".
+// The page is told that the tray is read, as run tells it.
 func startPollTray(f *fakeSource) (*web.Server, func()) {
+	return startPollTrayNamed(f, "Pi tray")
+}
+
+// startPollTrayNamed is startPollTray on the tray with that name.
+func startPollTrayNamed(f *fakeSource, tray string) (*web.Server, func()) {
 	nb := netbox.New(f.URL, "", "")
 	srv := web.New(store.New(), nil, nil, false, true, nil, "")
 	srv.WatchTray()
-	return srv, startPolling(func(ctx context.Context) { pollTray(ctx, nb, "Pi tray", srv) })
+	return srv, startPolling(func(ctx context.Context) { pollTray(ctx, nb, tray, srv) })
 }
 
 func checkTray(t *testing.T, srv *web.Server, start time.Time, wantOK bool, wantSecond string, wantUpdated time.Duration) {
@@ -1214,6 +1235,27 @@ func TestPollTrayReadsNetBoxEveryFiveMinutes(t *testing.T) {
 		}
 		checkTray(t, srv, c.start, true, "pi3", 15*time.Minute)
 		checkLogs(t, logs, "WARN can't read NetBox err", "INFO reading NetBox again")
+	})
+}
+
+func TestPollTrayAsksNetBoxForTheTrayItWasGiven(t *testing.T) {
+	f := startFakeSource(t, false, "")
+	synctest.Test(t, func(t *testing.T) {
+		captureSourceLogs(t)
+		f.set(trayPath, trayBays("pi2"))
+		_, stop := startPollTrayNamed(f, "Rack 2 tray")
+		defer stop()
+		c := startSourceClock(f)
+		c.until(5 * time.Minute)
+		queries := f.queriesOf(trayPath)
+		if len(queries) != 2 {
+			t.Fatalf("asked for the tray %d times, want 2", len(queries))
+		}
+		for i, q := range queries {
+			if got := q["device"]; !slices.Equal(got, []string{"Rack 2 tray"}) {
+				t.Errorf("read %d asked NetBox for the devices %q, want [\"Rack 2 tray\"]", i+1, got)
+			}
+		}
 	})
 }
 
