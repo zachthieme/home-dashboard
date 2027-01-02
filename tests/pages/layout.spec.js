@@ -20,6 +20,11 @@ const header = {
       { id: 'b', time: ago(9000), message: `https://alerts.example.com/${LONG}/${LONG}` },
     ],
   },
+  updates: {
+    on: true, tried: true, metricsOk: true, metricsRead: ago(60), checkOk: false, checked: ago(7200),
+    ready: [{ app: LONG, current: '2026.11.2', latest: '2026.12.1' }, { app: 'Talos', current: '1.10.2', latest: '1.11.0' }],
+    unchecked: [`${LONG}-${LONG}`],
+  },
 };
 
 const node = (name, more) => ({ name, controlPlane: false, ready: true, cpu: 12, mem: 40, ...more });
@@ -118,7 +123,8 @@ test.describe('in the bar on a phone', () => {
     test(`every list on ${name} opens inside the window`, async ({ page, dash }) => {
       await dash.open(file, { 'api/header': header, ...answers });
       const menus = page.locator('#links .menu');
-      await expect(menus).toHaveCount(1 + header.links.length); // the bell, then the links
+      await expect(menus).toHaveCount(2 + header.links.length); // the bell, updates, then the links
+      await expect(page.locator('#updates .count')).toHaveText('2');
       for (const menu of await menus.all()) {
         await menu.locator('> button').click();
         const list = menu.locator('> button + *');

@@ -1,4 +1,4 @@
-// The bar at the top of every page: home, the bell, the menus, runbooks and setup.
+// The bar at the top of every page: home, the bell, updates, the menus, runbooks and setup.
 // It fills #topbar and keeps itself up to date, so a page only has to include it.
 (() => {
   const ICONS = {
@@ -32,7 +32,7 @@
     const shown = JSON.stringify(data.links);
     if (bar.dataset.shown === shown) return;
     bar.dataset.shown = shown;
-    bar.replaceChildren(alertsMenu, ...data.links.map(g => {
+    bar.replaceChildren(alertsMenu, updatesMenu, ...data.links.map(g => {
       const list = el('ul', { hidden: true }, ...g.links.map(l => el('li', {}, el('a', { href: l.url }, l.name, ...(l.note ? [el('small', { textContent: l.note })] : [])))));
       const button = el('button', { type: 'button', textContent: g.name, ariaExpanded: 'false', onclick: () => {
         closeMenus(button);
@@ -96,9 +96,46 @@
         }))] : []));
   }
 
+  // Beside the bell, an icon with how many apps have a newer version: there only when some do, or
+  // when something couldn't be checked, with ? if nothing is newer. It has no dot, and the stream
+  // says nothing about it: it changes when the bar reads its answer.
+  const arrow = () => { const g = svg('svg', { viewBox: '0 0 24 24', 'aria-hidden': 'true' }); g.append(svg('circle', { cx: 12, cy: 12, r: 10 }), svg('path', { d: 'M16 12l-4-4-4 4' }), svg('path', { d: 'M12 16V8' })); return g; };
+  const updatesPanel = el('div', { className: 'panel', hidden: true });
+  const updatesButton = el('button', { type: 'button', ariaExpanded: 'false', onclick: () => {
+    closeMenus(updatesButton);
+    updatesPanel.hidden = !updatesPanel.hidden; updatesButton.ariaExpanded = String(!updatesPanel.hidden);
+    if (!updatesPanel.hidden) pullIn(updatesPanel);
+  } });
+  const updatesMenu = el('div', { className: 'menu updates', id: 'updates', hidden: true }, updatesButton, updatesPanel);
+  function renderUpdates() {
+    const u = data.updates;
+    const ready = u?.ready || [], unchecked = u?.unchecked || [];
+    // The server not answering isn't counted: the bell shows that.
+    const broken = !u?.metricsOk || !u?.checkOk || unchecked.length > 0;
+    const shown = Boolean(u?.on && u.tried && (ready.length || broken));
+    updatesMenu.hidden = !shown;
+    if (!shown) { updatesPanel.hidden = true; updatesButton.ariaExpanded = 'false'; return; }
+    const label = ready.length ? plural(ready.length, 'update') + ' ready' : 'Updates can’t be checked';
+    updatesButton.ariaLabel = label; updatesButton.title = label;
+    updatesButton.replaceChildren(arrow(), el('span', { className: ready.length ? 'count update' : 'count', textContent: ready.length || '?' }));
+    const notes = [];
+    if (lost) notes.push('The dashboard server isn’t answering.');
+    if (!u.metricsRead) notes.push('The metrics can’t be read.'); // and nothing else is known
+    else {
+      if (!u.metricsOk) notes.push(`The metrics can’t be read. They were last read at ${when(new Date(u.metricsRead))}.`);
+      if (!u.checkOk) notes.push(`The check for updates isn’t working.${u.checked ? ` It last worked at ${when(new Date(u.checked))}.` : ''}`);
+    }
+    updatesPanel.replaceChildren(
+      el('div', { className: 'head' }, el('h2', { textContent: label })),
+      ...notes.map(n => el('p', { textContent: n })),
+      el('ul', {},
+        ...ready.map(r => el('li', {}, el('b', { textContent: r.app }), el('small', { textContent: `${r.current} → ${r.latest}` }))),
+        ...(u.metricsRead ? unchecked : []).map(app => el('li', { className: 'unchecked', textContent: `${app} couldn’t be checked` }))));
+  }
+
   // The last answer, kept for this tab, so that the bar is complete at once on the next page.
   const LAST = 'header';
-  const show = () => { renderLinks(); renderAlerts(); };
+  const show = () => { renderLinks(); renderAlerts(); renderUpdates(); };
   async function load() {
     try {
       const res = await fetch('api/header', { cache: 'no-store', signal: AbortSignal.timeout(8000) });
