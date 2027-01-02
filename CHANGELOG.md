@@ -1,5 +1,19 @@
 # Changelog
 
+### Collected changes — January 2, 2027
+
+**Bug fixes:**
+- [user] On the Runbooks page, "Edit on GitHub" and the relative links in the lab's changelog go from where that changelog is: the top of the repo, or the runbooks folder. "Edit on GitHub" used to go to the top even for one in the folder, and links in the top one went to the folder (#19).
+- [user] Under "Open issues", the areas' colour bars line up in a row where some names take two lines, and rows of areas are 12 pixels apart instead of 3 (#20).
+- [user] Two machines in the tray no longer show the same name on their cards. A node whose short name matches another machine's shows more of its name, only as much as it needs to tell them apart, such as pi-one and pi-two (#21).
+- [internal] The page tests now fail if a node loses a start no other node shares, or if a dead Pi keeps its heat colour or is listed as too hot or as having a full disk (#21).
+- [user] A runbook link whose address has a pair of parentheses, like `[the page](https://example.com/a_(b))`, now goes to the whole address, instead of stopping at the `)` and showing the rest as text (#23).
+
+**Testing:**
+- [internal] The polling tests check that the cluster's 5-minute and 30-second waits count from the end of a read, using a read slowed by 10 seconds, and that the tray's name is what NetBox is asked for. A shutdown test whose request never comes fails after 20 seconds, naming the source it waited for, instead of hanging until Go's 10-minute limit (#18).
+- [internal] The Setup page's tests now notice the wrong Pi being sent, text that's there but hidden, a chosen Pi that joins the cluster on a refresh, the install part showing during a check, another Pi's drives being offered, the password or typed name not being cleared after a start, and an error from "Stop waiting" not showing (#22).
+- [internal] The Markdown tests check that HTML stays text in inline code, before and inside bold, emphasis and links, and in the whole made-up runbook, and cover bare addresses before a comma, bare `http://` addresses, formatting inside bold, double-backtick code and a bulleted list followed by a numbered one (#23).
+
 ### Collected changes — January 1, 2027
 
 **Improvements:**
