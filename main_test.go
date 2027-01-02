@@ -419,8 +419,8 @@ func (f *fakeSource) readsOf(path string) []time.Duration {
 }
 
 // A sourceClock moves a bubble's clock on a second at a time, noting when
-// each fake source is asked for something. Reads in these tests take no time
-// on it, so they land on whole seconds.
+// each fake source is asked for something. Reads take no time on it, unless a
+// test slows them by whole seconds, so they land on whole seconds.
 type sourceClock struct {
 	start time.Time
 	fakes []*fakeSource
@@ -892,6 +892,66 @@ func TestPollClusterRechecksWhileSomethingIsDown(t *testing.T) {
 				}
 				checkCluster(t, srv, c.start, clusterShown{ok: true, updated: 11 * time.Minute, nodeReady: true, app: "up"})
 				checkLogs(t, logs, tc.wantLog...)
+			})
+		})
+	}
+}
+
+// slowClusterPods makes every request for the cluster's pods take 10 seconds
+// on the bubble's clock, until the test ends. The cluster's client uses Go's
+// default transport, so the delay goes there. Tests that use it can't run in
+// parallel.
+func slowClusterPods(t *testing.T) {
+	t.Helper()
+	old := http.DefaultTransport
+	http.DefaultTransport = slowPath{RoundTripper: old, path: kubePodsPath, delay: 10 * time.Second}
+	t.Cleanup(func() { http.DefaultTransport = old })
+}
+
+// A slowPath waits before each request for path, then sends it.
+type slowPath struct {
+	http.RoundTripper
+	path  string
+	delay time.Duration
+}
+
+func (s slowPath) RoundTrip(r *http.Request) (*http.Response, error) {
+	if r.URL.Path == s.path {
+		time.Sleep(s.delay)
+	}
+	return s.RoundTripper.RoundTrip(r)
+}
+
+func TestPollClusterCountsItsWaitFromTheEndOfARead(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		nodes sourceAnswer
+		until time.Duration
+		want  []time.Duration // when reads start, each 10 seconds long
+	}{
+		{"while all is well", kubeNodes(true), 11 * time.Minute, []time.Duration{0, 5*time.Minute + 10*time.Second, 10*time.Minute + 20*time.Second}},
+		{"while a node isn't ready", kubeNodes(false), 90 * time.Second, []time.Duration{0, 40 * time.Second, 80 * time.Second}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := startFakeCluster(t)
+			synctest.Test(t, func(t *testing.T) {
+				captureSourceLogs(t)
+				slowClusterPods(t)
+				f.set(kubeNodesPath, tc.nodes)
+				_, stop := startPollCluster(t, f, nil)
+				defer stop()
+				c := startSourceClock(f)
+				c.until(tc.until)
+				if got := f.readsOf(kubeNodesPath); !slices.Equal(got, tc.want) {
+					t.Errorf("reads started at %v, want %v", got, tc.want)
+				}
+				var wantPods []time.Duration
+				for _, at := range tc.want {
+					wantPods = append(wantPods, at+10*time.Second)
+				}
+				if got := f.readsOf(kubePodsPath); !slices.Equal(got, wantPods) {
+					t.Errorf("asked for the pods at %v, want %v, 10 seconds into each read", got, wantPods)
+				}
 			})
 		})
 	}
