@@ -93,13 +93,14 @@ test.describe('while it waits for a Pi, or writes to it', () => {
     await expect(page.locator('#install')).toBeHidden();
   });
 
-  test('during a check that is running, it says nothing is being written', async ({ page, dash }) => {
+  test('during a check that is running, it says nothing is being written, and hides the install part', async ({ page, dash }) => {
     const checking = job('check', 'running', ['Waiting for the Pi to start from the network', 'Started the installer']);
     await dash.open('setup.html', { 'api/setup': answer({ boards: [BOARD], job: checking }) });
     await expect(page.locator('#now-title')).toBeVisible();
     await expect(page.locator('#now-title')).toHaveText('Checking example-board-one');
     await expect(page.locator('#now-hint')).toBeVisible();
     await expect(page.locator('#now-hint')).toHaveText('Nothing is being written.');
+    await expect(page.locator('#install')).toBeHidden();
   });
 });
 
@@ -277,6 +278,9 @@ test.describe('its buttons', () => {
     await page.locator('#confirm').fill('example-board-two');
     await erase(page).click();
     await expect.poll(() => started(dash)).toEqual([{ name: 'example-board-two', mode: 'install', image: 'pi5-next.raw', disk: '/dev/sda', password: 'a password' }]);
+    // Once it has started, neither the password nor the typed name is kept.
+    await expect(page.locator('#password')).toHaveValue('');
+    await expect(page.locator('#confirm')).toHaveValue('');
   });
 
   test('Only check it sends the chosen Pi, image, drive and password, to check', async ({ page, dash }) => {
@@ -298,6 +302,15 @@ test.describe('its buttons', () => {
     await expect.poll(() => started(dash)).toEqual([{ name: 'example-board-one', mode: 'check', image: 'pi5.raw', disk: 'auto', password: 'a password' }]);
   });
 
+  test("if Stop waiting's answer is an error, its text shows by that button", async ({ page, dash }) => {
+    await dash.open('setup.html', { 'api/setup': answer({ boards: [BOARD], job: job('install', 'waiting', ['Waiting for the Pi to start from the network']) }),
+      'api/setup/stop': () => ({ status: 403, json: { error: 'That isn’t the installer’s password.' } }) });
+    await page.locator('#halt-password').fill('a wrong password');
+    await page.getByRole('button', { name: 'Stop waiting' }).click();
+    await expect(page.locator('#halt .error')).toBeVisible();
+    await expect(page.locator('#halt .error')).toHaveText('That isn’t the installer’s password.');
+  });
+
   test('Stop waiting sends the password to api/setup/stop', async ({ page, dash }) => {
     await dash.open('setup.html', { 'api/setup': answer({ boards: [BOARD], job: job('install', 'waiting', ['Waiting for the Pi to start from the network']) }), 'api/setup/stop': {} });
     await page.locator('#halt-password').fill('a password');
@@ -305,11 +318,14 @@ test.describe('its buttons', () => {
     await expect.poll(() => dash.sent).toEqual([{ path: 'api/setup/stop', body: { password: 'a password' } }]);
   });
 
-  test('if the answer is an error, its text shows by the form', async ({ page, dash }) => {
+  test('if the answer is an error, its text shows by the form, and only the password is kept', async ({ page, dash }) => {
     await dash.open('setup.html', { 'api/setup': answer({ boards: [BOARD] }), 'api/setup/start': () => ({ status: 403, json: { error: 'That isn’t the installer’s password.' } }) });
     await page.locator('#password').fill('a wrong password');
+    await page.locator('#confirm').fill('example-board-one');
     await check(page).click();
     await expect(page.locator('#error')).toHaveText('That isn’t the installer’s password.');
     await expect(page.locator('#form')).toBeVisible();
+    await expect(page.locator('#confirm')).toHaveValue('');
+    await expect(page.locator('#password')).toHaveValue('a wrong password');
   });
 });
