@@ -84,7 +84,7 @@ Either `RUNBOOKS_REPO` or `RUNBOOKS_DIR` turns on [the Runbooks page](how-it-wor
 |---|---|---|
 | `GITHUB_REPOS` | none | Repos to list [open issues](how-it-works.md#open-issues) for, as `owner/name`, separated by spaces |
 | `GITHUB_USER` | none | Whose contribution graph to show. To count private work, turn on private contributions in the GitHub profile settings. |
-| `GITHUB_TOKEN` | none | Needed for private repos: a fine-grained token with only `Issues: read` on them. If `RUNBOOKS_REPO` is set, it also needs read-only `Contents` on that repo. The releases of public repos in [`UPDATES_RELEASES`](#updates) don't need it, but it's sent if it's set. |
+| `GITHUB_TOKEN` | none | Needed for private repos: a fine-grained token with only `Issues: read` on them. If `RUNBOOKS_REPO` is set, it also needs read-only `Contents` on that repo. It needs `Contents` on private repos in [`UPDATES_RELEASES`](#updates) too. The releases of public repos there don't need a token, but it's sent if it's set. |
 | `GITHUB_API_URL` | `https://api.github.com` | GitHub's API, where open issues, runbooks, and the latest release of each repo in [`UPDATES_RELEASES`](#updates) are read from. The contribution graph always comes from `github.com`. |
 
 ## Updates
