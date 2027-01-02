@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"slices"
 	"strings"
 	"sync"
 	"syscall"
@@ -26,6 +27,7 @@ import (
 	"github.com/zachthieme/home-dashboard/internal/probe"
 	"github.com/zachthieme/home-dashboard/internal/store"
 	"github.com/zachthieme/home-dashboard/internal/unifi"
+	"github.com/zachthieme/home-dashboard/internal/updates"
 	"github.com/zachthieme/home-dashboard/internal/web"
 )
 
@@ -42,6 +44,11 @@ const (
 	githubEvery  = 5 * time.Minute
 	trayEvery    = 5 * time.Minute
 	resumeRetry  = 30 * time.Second
+	// Updates: the metrics, and each repo's latest release, or sooner
+	// after a read of it failed.
+	updatesEvery  = 5 * time.Minute
+	releasesEvery = time.Hour
+	releasesRetry = 5 * time.Minute
 )
 
 func env(key, fallback string) string {
@@ -73,6 +80,10 @@ func run() error {
 	apps, err := fleet.ParseApps(os.Getenv("APPS"))
 	if err != nil {
 		return fmt.Errorf("read APPS: %w", err)
+	}
+	updateSet, err := readUpdatesSetup(os.Getenv)
+	if err != nil {
+		return err
 	}
 	login := env("GITHUB_USER", "")
 	st := store.New()
@@ -181,6 +192,7 @@ func run() error {
 			})
 		})
 	}
+	startUpdates(ctx, &wg, updateSet, hist, gh, srv)
 	if u := env("ALERTMANAGER_URL", ""); u != "" {
 		srv.WatchAlerts(env("ALERTS_LINK", ""))
 		am := alerts.New(u)
@@ -246,6 +258,7 @@ func resume(ctx context.Context, h *history.Client, st *store.Store) {
 type pollLoop struct {
 	every     time.Duration // from the start of one read to the start of the next
 	failing   string        // warned, with the error, when reads start failing
+	failArgs  []any         // added to failing, before the error
 	again     string        // logged when they work again
 	againArgs []any         // added to again
 	wake      pollWaker     // if not nil, a poke reads again early, after pollSettle
@@ -300,7 +313,7 @@ func (p pollLoop) runPaced(ctx context.Context, read func() (time.Duration, erro
 		}
 		switch {
 		case err != nil && !failing: // log the change, not every read
-			log.Warn(p.failing, "err", err)
+			log.Warn(p.failing, append(slices.Clone(p.failArgs), "err", err)...)
 		case err == nil && failing:
 			log.Info(p.again, p.againArgs...)
 		}
@@ -411,5 +424,81 @@ func pollAlerts(ctx context.Context, c *alerts.Client, srv *web.Server, wake pol
 			srv.SetAlerts(time.Now(), found, err)
 		}
 		return err
+	})
+}
+
+// updatesSetup is what UPDATES and UPDATES_RELEASES ask for.
+type updatesSetup struct {
+	on       bool              // updates are read and shown
+	releases []updates.Release // where the releases of apps in updates_running are
+}
+
+// readUpdatesSetup reads the settings for updates from getenv. UPDATES_RELEASES
+// has to make sense even when UPDATES is off. Updates need METRICS_URL: without
+// it, they're off, with a warning.
+func readUpdatesSetup(getenv func(string) string) (updatesSetup, error) {
+	releases, err := updates.ParseReleases(getenv("UPDATES_RELEASES"))
+	if err != nil {
+		return updatesSetup{}, fmt.Errorf("read UPDATES_RELEASES: %w", err)
+	}
+	set := updatesSetup{on: strings.TrimSpace(getenv("UPDATES")) == "true", releases: releases}
+	if set.on && strings.TrimSpace(getenv("METRICS_URL")) == "" {
+		slog.Warn("UPDATES is true, but METRICS_URL is not set: no updates")
+		set.on = false
+	}
+	return set, nil
+}
+
+// releaseReader reads a repo's latest release, as github.Client does.
+type releaseReader interface {
+	LatestRelease(ctx context.Context, repo string) (string, error)
+}
+
+// startUpdates, if set.on, tells srv that updates are shown, and starts
+// reading them in wg until ctx ends: the metrics from m, and each repo's
+// latest release from gh, each repo in its own loop.
+func startUpdates(ctx context.Context, wg *sync.WaitGroup, set updatesSetup, m updates.Metrics, gh releaseReader, srv *web.Server) {
+	if !set.on {
+		return
+	}
+	tr := updates.NewTracker(set.releases)
+	srv.WatchUpdates(tr.View)
+	wg.Go(func() { pollUpdateMetrics(ctx, m, tr) })
+	for _, repo := range tr.Repos() {
+		wg.Go(func() { pollRelease(ctx, gh, repo, tr) })
+	}
+}
+
+// pollUpdateMetrics reads updates_ready, updates_check_ok and updates_running
+// until ctx ends. updates_check_ok not being 1 is logged as a failed read.
+func pollUpdateMetrics(ctx context.Context, m updates.Metrics, tr *updates.Tracker) {
+	poll(ctx, "the updates from the metrics", updatesEvery, func() error {
+		r, err := updates.ReadMetrics(ctx, m)
+		if ctx.Err() != nil {
+			return err
+		}
+		return tr.SetMetrics(time.Now(), r, err)
+	})
+}
+
+// pollRelease reads repo's latest release until ctx ends: every hour, or
+// sooner after a read that failed, until one works.
+func pollRelease(ctx context.Context, gh releaseReader, repo string, tr *updates.Tracker) {
+	p := pollLoop{
+		every:     releasesEvery,
+		failing:   "can't read the latest release from GitHub",
+		failArgs:  []any{"repo", repo},
+		again:     "reading the latest release from GitHub again",
+		againArgs: []any{"repo", repo},
+	}
+	p.runPaced(ctx, func() (time.Duration, error) {
+		tag, err := gh.LatestRelease(ctx, repo)
+		if ctx.Err() != nil {
+			return 0, err
+		}
+		if err := tr.SetRelease(repo, tag, err); err != nil {
+			return releasesRetry, err
+		}
+		return 0, nil
 	})
 }

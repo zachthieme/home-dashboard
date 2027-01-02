@@ -1,6 +1,6 @@
 # home-dashboard
 
-One page that shows whether the home internet is up, any alerts that are firing, with up to 7 days of latency, failed checks, traffic and gateway load, the Kubernetes cluster drawn as it sits in its rack, with temperatures and apps, open GitHub issues, and links to other home services. One Go binary with no dependencies.
+One page that shows whether the home internet is up, any alerts that are firing, with up to 7 days of latency, failed checks, traffic and gateway load, the Kubernetes cluster drawn as it sits in its rack, with temperatures and apps, open GitHub issues, which apps have a newer version, and links to other home services. One Go binary with no dependencies.
 
 It publishes what it measures at `/metrics` (Prometheus format) and keeps no history of its own: VictoriaMetrics collects the metrics, and the charts are drawn from what it keeps. Grafana and alert rules see the same numbers.
 

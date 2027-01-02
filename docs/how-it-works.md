@@ -19,6 +19,7 @@ The page, its Setup tab and its Runbooks page have no login. Anyone who can open
 | Open issues | GitHub's API, every 5 minutes, using a token for private repos |
 | Contribution graph | The public GitHub profile page, every 5 minutes. The API leaves out private work in repos the token can't see. |
 | Runbooks | GitHub's API, or a folder. See [the Runbooks page](#runbooks-page). |
+| Updates | VictoriaMetrics ([`METRICS_URL`](settings.md#charts)), every 5 minutes, and the latest release on GitHub of each repo in [`UPDATES_RELEASES`](settings.md#updates), every hour. See [Updates](#updates). |
 | Charts | VictoriaMetrics ([`METRICS_URL`](settings.md#charts)), from [the metrics this dashboard publishes](#metrics) |
 
 ## Outage
@@ -32,6 +33,28 @@ A bell at the left of the links bar shows how many alerts are firing: red if any
 Silenced and inhibited alerts are left out, and so are Watchdog and InfoInhibitor, which fire on purpose.
 
 With an ntfy topic set, the bell also lists the topic's newest notifications from the last 12 hours, up to 50: Alertmanager's, and anything else sent there, like UniFi alarms. A new notification refreshes the firing list at once.
+
+## Updates
+
+With [`UPDATES`](settings.md#updates) on, an icon beside the bell shows how many apps have a newer version. Clicking it opens the list: each app, sorted by name, with what's running and what's newer, such as "13.3.2 → 13.4.1", and the apps that couldn't be checked. It doesn't install anything or notify anyone, and it isn't red or amber: an update isn't a fault.
+
+The icon is there only when something is newer, or when something can't be checked. Then, with nothing newer, it shows `?`. It isn't there until the metrics and every repo have been tried once.
+
+### The metrics it reads
+
+Something else has to put these in VictoriaMetrics. Each series' value is 1 unless it says otherwise, and versions have no leading `v`.
+
+| Metric | Meaning |
+|---|---|
+| `updates_ready{app,current,latest}` | This app has a newer version. |
+| `updates_check_ok` | 1 when `updates_ready` can be trusted, 0 when whatever fills it is broken. It's needed whenever updates are on, even with no `updates_ready`: without it, the check is taken to be broken. |
+| `updates_running{app,version}` | This version of this app is running. The dashboard looks up its newest release itself: GitHub's latest release of the app's repo in [`UPDATES_RELEASES`](settings.md#updates), without a leading `v`. GitHub leaves pre-releases out. |
+
+- Versions are compared as numbers, part by part, so 1.10.0 is newer than 1.9.0, and missing parts count as 0, so 1.10 is the same as 1.10.0. An app with a version that has a part that isn't a number, in either metric or in its release, couldn't be checked.
+- An app with several rows in `updates_ready` shows the lowest `current` and the highest `latest`.
+- Of several running versions of an app, such as during an upgrade, the lowest counts. It's an update only when the release is newer.
+- An app in both metrics is shown as `updates_ready` says.
+- An app in `UPDATES_RELEASES` with no `updates_running` couldn't be checked. One in `updates_running` but not in `UPDATES_RELEASES` is left out.
 
 ## Open issues
 
@@ -119,6 +142,11 @@ The page says how old its data is, and stops saying "Online" when that data is o
 | GitHub, for open issues | Each repo's last list stays, with the time it's from. If GitHub refused, the main page says to check the token. |
 | GitHub's profile page, for the contribution graph | If GitHub changes the page, the contribution graph stops updating and says so. |
 | GitHub, for runbooks | The last copy read stays. |
+| VictoriaMetrics, for updates | If any of the three queries fails, the last metrics read stay, and the updates list says the metrics can't be read, and when they last were. If they've never been read, that's all it says. Releases are still read. |
+| `updates_check_ok` 0 or missing | The rows from `updates_ready` stay as they were when it was last 1, and the updates list says the check isn't working, and when it last was. The apps in `updates_running` are still checked. It's logged as a failed read. |
+| GitHub, for an app's latest release | That app's last known release stays, and its repo is read again after 5 minutes, until a read works. If it has never been read, the app couldn't be checked. A release whose tag isn't numbers, such as `1.14.0-beta.0`, counts as GitHub not being readable. |
+
+After the metrics or the check fail, or when an app couldn't be checked, the updates icon shows `?` if nothing is newer. When the dashboard's own server stops answering, the icon stays as it was, and its list says so.
 
 ## Known limits
 

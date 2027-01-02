@@ -20,6 +20,7 @@ import (
 	"github.com/zachthieme/home-dashboard/internal/netbox"
 	"github.com/zachthieme/home-dashboard/internal/store"
 	"github.com/zachthieme/home-dashboard/internal/unifi"
+	"github.com/zachthieme/home-dashboard/internal/updates"
 )
 
 func TestParseLinks(t *testing.T) {
@@ -205,5 +206,37 @@ func TestDataSaysWhetherHistoryIsConfigured(t *testing.T) {
 		if *d.Configured != c.configured || *d.OK != c.ok {
 			t.Errorf("%s: historyConfigured %v, historyOk %v; want %v, %v", c.name, *d.Configured, *d.OK, c.configured, c.ok)
 		}
+	}
+}
+
+// The top bar's answer says whether updates are on, and has what they show
+// at the moment it's asked for.
+func TestHeaderHasUpdates(t *testing.T) {
+	read := func(s *Server) (raw map[string]json.RawMessage, u updates.View) {
+		t.Helper()
+		w := httptest.NewRecorder()
+		s.Handler().ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/api/header", nil))
+		if err := json.Unmarshal(w.Body.Bytes(), &raw); err != nil {
+			t.Fatal(err)
+		}
+		if err := json.Unmarshal(raw["updates"], &u); err != nil {
+			t.Fatalf("updates: %v in %s", err, w.Body)
+		}
+		return raw, u
+	}
+	off := New(store.New(), nil, nil, false, false, nil, "")
+	if raw, u := read(off); string(raw["updates"]) != `{"on":false}` || u.On {
+		t.Errorf("off: updates is %s, want {\"on\":false}", raw["updates"])
+	}
+
+	on := New(store.New(), nil, nil, false, false, nil, "")
+	tr := updates.NewTracker(nil)
+	on.WatchUpdates(tr.View)
+	if _, u := read(on); !u.On || u.Tried {
+		t.Errorf("before a read: %+v, want on and not tried", u)
+	}
+	_ = tr.SetMetrics(time.Now(), updates.Reading{CheckOK: true, Ready: []updates.Ready{{App: "Plex", Current: "1.0", Latest: "1.1"}}}, nil)
+	if _, u := read(on); !u.Tried || !reflect.DeepEqual(u.Ready, []updates.Row{{App: "Plex", Current: "1.0", Latest: "1.1"}}) {
+		t.Errorf("after a read: %+v", u)
 	}
 }

@@ -1,5 +1,5 @@
-// Package github reads open issues, how much someone contributed each day, and
-// Markdown files from a repository.
+// Package github reads open issues, how much someone contributed each day,
+// Markdown files and the latest release from a repository.
 package github
 
 import (
@@ -45,6 +45,9 @@ func isMissing(err error) bool {
 }
 
 var repoName = regexp.MustCompile(`^[A-Za-z0-9-]+/[A-Za-z0-9._-]+$`)
+
+// IsRepo says whether s looks like "owner/name".
+func IsRepo(s string) bool { return repoName.MatchString(s) }
 
 // ParseRepos reads "owner/name" entries separated by spaces.
 func ParseRepos(s string) ([]string, error) {
@@ -115,6 +118,18 @@ func (c *Client) call(ctx context.Context, path string, out any) error {
 		return fmt.Errorf("decode answer: %w", err)
 	}
 	return nil
+}
+
+// LatestRelease is the tag of repo's latest release, as GitHub has it, which
+// leaves out pre-releases and drafts.
+func (c *Client) LatestRelease(ctx context.Context, repo string) (string, error) {
+	var found struct {
+		Tag string `json:"tag_name"`
+	}
+	if err := c.call(ctx, "/repos/"+repo+"/releases/latest", &found); err != nil {
+		return "", fmt.Errorf("read the latest release of %s: %w", repo, err)
+	}
+	return found.Tag, nil
 }
 
 // Issues lists the open issues of repo ("owner/name"), without pull requests.

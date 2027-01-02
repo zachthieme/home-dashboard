@@ -311,3 +311,35 @@ func TestMarkdownSaysWhereFilesAre(t *testing.T) {
 		srv.Close()
 	}
 }
+
+func TestLatestRelease(t *testing.T) {
+	var auth []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		auth = append(auth, r.Header.Get("Authorization"))
+		switch r.URL.Path {
+		case "/repos/siderolabs/talos/releases/latest":
+			_, _ = w.Write([]byte(`{"tag_name":"v1.11.5","name":"Talos 1.11.5","prerelease":false}`))
+		case "/repos/me/broken/releases/latest":
+			w.WriteHeader(http.StatusBadGateway)
+		default:
+			w.WriteHeader(http.StatusNotFound) // also a repo without releases
+		}
+	}))
+	defer srv.Close()
+
+	if got, err := New(srv.URL, "").LatestRelease(t.Context(), "siderolabs/talos"); err != nil || got != "v1.11.5" {
+		t.Errorf("got %q, %v, want the tag", got, err)
+	}
+	if got, err := New(srv.URL, "secret").LatestRelease(t.Context(), "siderolabs/talos"); err != nil || got != "v1.11.5" {
+		t.Errorf("with a token: got %q, %v", got, err)
+	}
+	if !reflect.DeepEqual(auth, []string{"", "Bearer secret"}) {
+		t.Errorf("sent the tokens %q, want none, then the one set", auth)
+	}
+	if _, err := New(srv.URL, "").LatestRelease(t.Context(), "me/none"); !errors.Is(err, ErrRefused) {
+		t.Errorf("no releases: got %v", err)
+	}
+	if _, err := New(srv.URL, "").LatestRelease(t.Context(), "me/broken"); err == nil || !strings.Contains(err.Error(), "me/broken") {
+		t.Errorf("broken: got %v, want an error that names the repo", err)
+	}
+}

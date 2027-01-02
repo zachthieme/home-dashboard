@@ -24,6 +24,7 @@ import (
 	"github.com/zachthieme/home-dashboard/internal/ntfy"
 	"github.com/zachthieme/home-dashboard/internal/store"
 	"github.com/zachthieme/home-dashboard/internal/unifi"
+	"github.com/zachthieme/home-dashboard/internal/updates"
 )
 
 //go:embed static
@@ -166,9 +167,10 @@ type Server struct {
 	links   []LinkGroup
 	setup   *setup // nil: no Setup tab
 
-	runbooksOn              bool   // there's a Runbooks page
-	runbooks, runbookSource string // folder (may be empty) and the runbooks' web address
-	changelog               string // the dashboard's own
+	runbooksOn              bool                // there's a Runbooks page
+	runbooks, runbookSource string              // folder (may be empty) and the runbooks' web address
+	changelog               string              // the dashboard's own
+	updates                 func() updates.View // nil: updates are off
 
 	mu       sync.Mutex
 	fetched  github.MarkdownFiles // runbooks read from GitHub, and where each is; nil Files: use the folder
@@ -202,6 +204,13 @@ func (s *Server) WatchAlerts(link string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.alerts = Alerts{Configured: true, Link: link, Firing: []alerts.Alert{}, Recent: []ntfy.Event{}}
+}
+
+// WatchUpdates says that updates are read, and view is what they show. The
+// top bar asks it each time it loads, so a change in updates tells no open
+// page.
+func (s *Server) WatchUpdates(view func() updates.View) {
+	s.updates = view
 }
 
 // WatchFeed says that the ntfy topic is followed.
@@ -461,14 +470,21 @@ func (s *Server) header(w http.ResponseWriter, _ *http.Request) {
 		}
 	}
 	s.mu.Unlock()
+	var up any = struct {
+		On bool `json:"on"`
+	}{false}
+	if s.updates != nil {
+		up = s.updates()
+	}
 	w.Header().Set("Cache-Control", "no-store")
 	reply(w, http.StatusOK, struct {
 		Now      time.Time   `json:"now"`
 		Links    []LinkGroup `json:"links"`
 		Alerts   Alerts      `json:"alerts"`
+		Updates  any         `json:"updates"`  // an updates.View, or only on: false
 		Setup    bool        `json:"setup"`    // there's a Setup tab
 		Runbooks bool        `json:"runbooks"` // there's a Runbooks page
-	}{now, s.links, al, s.setup != nil, s.runbooksOn})
+	}{now, s.links, al, up, s.setup != nil, s.runbooksOn})
 }
 
 // Handler returns the routes. /healthz reports on this process only: if it
