@@ -183,14 +183,43 @@ test.describe('its buttons', () => {
     await expect(erase(page)).toBeDisabled();
   });
 
-  // Two images, and the drives a check of example-board-one found, so that what it sends is what was chosen, not the first of each.
+  // The last job was a check of the first Pi, so sending the first Pi, or the last job's, in place of the chosen one is noticed.
+  const lastOnFirst = answer({
+    boards: TWO,
+    job: job('check', 'done', ['Waiting for the Pi to start from the network', 'Found 2 drives'], { disks: '/dev/nvme0n1 NVMe drive; /dev/sda USB stick' }),
+  });
+
+  test("the drives found in one Pi aren't offered for another", async ({ page, dash }) => {
+    await dash.open('setup.html', { 'api/setup': lastOnFirst });
+    await page.getByRole('button', { name: /example-board-two/ }).click();
+    await expect(page.locator('#disk option')).toHaveText(['The only drive in it']);
+  });
+
+  test('Erase and install sends the chosen Pi, not the first one or the last job\'s', async ({ page, dash }) => {
+    await dash.open('setup.html', { 'api/setup': lastOnFirst, 'api/setup/start': {} });
+    await page.getByRole('button', { name: /example-board-two/ }).click();
+    await page.locator('#password').fill('a password');
+    await page.locator('#confirm').fill('example-board-two');
+    await erase(page).click();
+    await expect.poll(() => started(dash)).toEqual([{ name: 'example-board-two', mode: 'install', image: 'pi5.raw', disk: 'auto', password: 'a password' }]);
+  });
+
+  test('Only check it sends the chosen Pi, not the first one or the last job\'s', async ({ page, dash }) => {
+    await dash.open('setup.html', { 'api/setup': lastOnFirst, 'api/setup/start': {} });
+    await page.getByRole('button', { name: /example-board-two/ }).click();
+    await page.locator('#password').fill('a password');
+    await check(page).click();
+    await expect.poll(() => started(dash)).toEqual([{ name: 'example-board-two', mode: 'check', image: 'pi5.raw', disk: 'auto', password: 'a password' }]);
+  });
+
+  // Two images, and the drives a check of example-board-two found, so that what it sends is what was chosen, not the first of each.
   const choices = answer({
     boards: TWO,
     images: { ...IMAGES, 'pi5-next.raw': { model: 'Raspberry Pi 5', talos: 'v1.13.0' } },
-    job: job('check', 'done', ['Waiting for the Pi to start from the network', 'Found 2 drives'], { disks: '/dev/nvme0n1 NVMe drive; /dev/sda USB stick' }),
+    job: job('check', 'done', ['Waiting for the Pi to start from the network', 'Found 2 drives'], { name: TWO[1].name, mac: TWO[1].mac, disks: '/dev/nvme0n1 NVMe drive; /dev/sda USB stick' }),
   });
   async function choose(page) {
-    await page.getByRole('button', { name: /example-board-one/ }).click();
+    await page.getByRole('button', { name: /example-board-two/ }).click();
     await page.locator('#image').selectOption('pi5-next.raw');
     await page.locator('#disk').selectOption('/dev/sda');
     await page.locator('#password').fill('a password');
@@ -199,16 +228,16 @@ test.describe('its buttons', () => {
   test('Erase and install sends the chosen Pi, image, drive and password, to install', async ({ page, dash }) => {
     await dash.open('setup.html', { 'api/setup': choices, 'api/setup/start': {} });
     await choose(page);
-    await page.locator('#confirm').fill('example-board-one');
+    await page.locator('#confirm').fill('example-board-two');
     await erase(page).click();
-    await expect.poll(() => started(dash)).toEqual([{ name: 'example-board-one', mode: 'install', image: 'pi5-next.raw', disk: '/dev/sda', password: 'a password' }]);
+    await expect.poll(() => started(dash)).toEqual([{ name: 'example-board-two', mode: 'install', image: 'pi5-next.raw', disk: '/dev/sda', password: 'a password' }]);
   });
 
   test('Only check it sends the chosen Pi, image, drive and password, to check', async ({ page, dash }) => {
     await dash.open('setup.html', { 'api/setup': choices, 'api/setup/start': {} });
     await choose(page);
     await check(page).click();
-    await expect.poll(() => started(dash)).toEqual([{ name: 'example-board-one', mode: 'check', image: 'pi5-next.raw', disk: '/dev/sda', password: 'a password' }]);
+    await expect.poll(() => started(dash)).toEqual([{ name: 'example-board-two', mode: 'check', image: 'pi5-next.raw', disk: '/dev/sda', password: 'a password' }]);
   });
 
   test('with no password, neither button sends anything', async ({ page, dash }) => {
