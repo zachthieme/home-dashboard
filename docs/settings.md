@@ -37,7 +37,7 @@ What each part shows, and what happens when its source fails, is in [how it work
 
 | Variable | Default | What it does |
 |---|---|---|
-| `METRICS_URL` | none | Where the charts' history is read from: VictoriaMetrics or another server with the Prometheus query API, such as `http://vmsingle:8428`. Without it the History section stays, with empty charts. The machines' temperatures, and [the other numbers that come only from VictoriaMetrics](how-it-works.md#where-the-data-comes-from), need it too. |
+| `METRICS_URL` | none | Where the charts' history is read from: VictoriaMetrics or another server with the Prometheus query API, such as `http://vmsingle:8428`. Without it the History section stays, with empty charts. The machines' temperatures, and [the other numbers that come only from VictoriaMetrics](how-it-works.md#where-the-data-comes-from), need it too. With [`UPDATES`](#updates) on, it's also where `updates_ready`, `updates_check_ok` and `updates_running` are read from. |
 
 ## NetBox and the tray
 
@@ -84,8 +84,17 @@ Either `RUNBOOKS_REPO` or `RUNBOOKS_DIR` turns on [the Runbooks page](how-it-wor
 |---|---|---|
 | `GITHUB_REPOS` | none | Repos to list [open issues](how-it-works.md#open-issues) for, as `owner/name`, separated by spaces |
 | `GITHUB_USER` | none | Whose contribution graph to show. To count private work, turn on private contributions in the GitHub profile settings. |
-| `GITHUB_TOKEN` | none | Needed for private repos: a fine-grained token with only `Issues: read` on them. If `RUNBOOKS_REPO` is set, it also needs read-only `Contents` on that repo. |
-| `GITHUB_API_URL` | `https://api.github.com` | GitHub's API, where open issues and runbooks are read from. The contribution graph always comes from `github.com`. |
+| `GITHUB_TOKEN` | none | Needed for private repos: a fine-grained token with only `Issues: read` on them. If `RUNBOOKS_REPO` is set, it also needs read-only `Contents` on that repo. The releases of public repos in [`UPDATES_RELEASES`](#updates) don't need it, but it's sent if it's set. |
+| `GITHUB_API_URL` | `https://api.github.com` | GitHub's API, where open issues, runbooks, and the latest release of each repo in [`UPDATES_RELEASES`](#updates) are read from. The contribution graph always comes from `github.com`. |
+
+## Updates
+
+[The updates icon](how-it-works.md#updates) needs `METRICS_URL`, and `updates_check_ok` in the metrics, even with no `updates_ready`.
+
+| Variable | Default | What it does |
+|---|---|---|
+| `UPDATES` | none | `true` turns on the updates icon. Anything else leaves it off, and nothing is read for it. `true` without [`METRICS_URL`](#charts) logs a warning at startup, and leaves it off. |
+| `UPDATES_RELEASES` | none | Where the releases of the apps in `updates_running` are, as `App=owner/name` entries separated by commas, such as `Talos=siderolabs/talos,Omni=siderolabs/omni`. The name can have spaces, and must match the `app` label exactly. Spaces around entries and a trailing comma are ignored. Each app can be in it once. Without it, only `updates_ready` is used. If it can't be read, the dashboard doesn't start, even with `UPDATES` off. |
 
 ## Server
 
