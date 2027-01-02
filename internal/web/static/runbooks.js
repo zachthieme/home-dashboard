@@ -2,13 +2,18 @@
 // #reflash-a-board or #reflash-a-board/a-heading-in-it.
 let data = null, searching = false;
 
-// Links between runbooks stay here; the ones to the rest of the repo go to it.
-function link(href, from) {
+// The web address of book's folder, or '': a changelog has its own, and the
+// dashboard's has none.
+const folder = book => data.changes.includes(book) ? book.source : data.source;
+
+// Links between runbooks stay here; the ones to the rest of the repo go to it,
+// from base, the folder of the page they're in.
+function link(href, from, base) {
   if (href.startsWith('#')) return `#${from}/${href.slice(1)}`;
   const m = /^([\w-]+)\.md(?:#(.*))?$/.exec(href);
   if (m && data.books.some(b => b.name === m[1])) return `#${m[1]}${m[2] ? `/${m[2]}` : ''}`;
   try {
-    const u = new URL(href, data.source || undefined);
+    const u = new URL(href, base || undefined);
     return ['http:', 'https:'].includes(u.protocol) ? u.href : '';
   } catch { return ''; }
 }
@@ -44,9 +49,9 @@ function show(moved) {
   if ($('book').dataset.name !== book.name) {
     $('book').dataset.name = book.name;
     $('title').textContent = book.title;
-    const own = isLog && book.name !== 'CHANGELOG'; // the dashboard's, which is in another repo
-    $('source').hidden = !data.source || own;
-    if (data.source) $('source').href = new URL(`${isLog ? '../' : ''}${book.name}.md`, data.source).href;
+    const base = folder(book);
+    $('source').hidden = !base;
+    if (base) $('source').href = new URL(`${book.name}.md`, base).href;
     $('text').replaceChildren(...page(book));
     $('text').classList.toggle('changes', isLog);
     $('text').querySelectorAll('.code').forEach(copier);
@@ -62,7 +67,7 @@ function show(moved) {
 
 // A runbook's or a changelog's text as elements.
 function page(book) {
-  const box = el('div', {}, ...markdown(book.text, href => link(href, book.name)));
+  const box = el('div', {}, ...markdown(book.text, href => link(href, book.name, folder(book))));
   if (data.changes.includes(book)) tidyLog(box);
   for (const a of box.querySelectorAll('a[href^="#"]')) { // a file's name says less than its title
     const to = data.books.find(b => a.textContent === `${b.name}.md`);
@@ -165,7 +170,7 @@ function openIssues() {
 // What's shown until a runbook is picked: the folder's README, then the open issues.
 function introduction() {
   if (!data.intro) return [el('p', { textContent: 'Pick a runbook to read it here.' })];
-  return [el('h2', { textContent: data.intro.title }), ...markdown(data.intro.text, href => link(href, data.intro.name)),
+  return [el('h2', { textContent: data.intro.title }), ...markdown(data.intro.text, href => link(href, data.intro.name, data.source)),
     ...(data.repos.length ? [el('h3', { textContent: 'What’s still open' }), openIssues()] : [])];
 }
 
