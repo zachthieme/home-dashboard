@@ -172,6 +172,39 @@ test.describe("when something isn't answering", () => {
   });
 });
 
+test.describe('when it refreshes', () => {
+  // Refreshes now, not in 15 seconds, with this answer: the page refreshes whenever it's shown again.
+  async function refresh(page, dash, given) {
+    dash.answer('api/setup', given);
+    await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+  }
+  const joined = (boards, name) => boards.map(b => b.name === name ? { ...b, inCluster: true } : b);
+
+  test('a chosen Pi that has joined the cluster is no longer offered, and with several left, none is chosen', async ({ page, dash }) => {
+    const three = [pi('example-board-one', '02:00:00:00:00:01'), pi('example-board-two', '02:00:00:00:00:02'), pi('example-board-three', '02:00:00:00:00:03')];
+    await dash.open('setup.html', { 'api/setup': answer({ boards: three }) });
+    await page.getByRole('button', { name: /example-board-two/ }).click();
+    await page.locator('#confirm').fill('example-board-two');
+    await expect(page.getByRole('button', { name: 'Erase and install' })).toBeEnabled();
+    await refresh(page, dash, answer({ boards: joined(three, 'example-board-two') }));
+    await expect(page.locator('#ready button')).toHaveText([/example-board-one/, /example-board-three/]);
+    await expect(page.locator('#form')).toBeHidden();
+  });
+
+  test('a chosen Pi that has joined the cluster is no longer offered, and with one left, that one is chosen', async ({ page, dash }) => {
+    const two = [pi('example-board-one', '02:00:00:00:00:01'), pi('example-board-two', '02:00:00:00:00:02')];
+    await dash.open('setup.html', { 'api/setup': answer({ boards: two }) });
+    await page.getByRole('button', { name: /example-board-two/ }).click();
+    await page.locator('#confirm').fill('example-board-two');
+    await expect(page.getByRole('button', { name: 'Erase and install' })).toBeEnabled();
+    await refresh(page, dash, answer({ boards: joined(two, 'example-board-two') }));
+    await expect(page.locator('#ready button')).toHaveText([/example-board-one/]);
+    await expect(page.getByRole('button', { name: /example-board-one/ })).toHaveAttribute('aria-pressed', 'true');
+    await expect(page.locator('#confirm-label')).toContainText('Type example-board-one to confirm');
+    await expect(page.getByRole('button', { name: 'Erase and install' })).toBeDisabled();
+  });
+});
+
 test.describe('its buttons', () => {
   const TWO = [BOARD, pi('example-board-two', '02:00:00:00:00:02')];
   const erase = page => page.getByRole('button', { name: 'Erase and install' });
