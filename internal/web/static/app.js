@@ -282,11 +282,21 @@ function machines(c) {
   const placed = out.length > 0;
   for (const node of nodes.values()) out.push({ name: node.name, node, group: placed ? 'Not in the tray' : node.controlPlane ? 'Control plane' : 'Workers' });
   // Most nodes here are called talos-something, so a shared start says nothing.
+  // A node with one shows the next part of its name, then all of it after the
+  // start, then all of it, as far as it takes to tell it from every other machine.
   const start = n => n.slice(0, n.indexOf('-') + 1);
-  const short = n => c.nodes.filter(o => start(o.name) === start(n)).length > 1 ? n.slice(start(n).length).split('-')[0] : n;
+  const choices = n => c.nodes.filter(o => start(o.name) === start(n)).length > 1 ? [n.slice(start(n).length).split('-')[0], n.slice(start(n).length), n] : [n];
+  const named = out.filter(m => m.name), names = named.map(m => m.node ? choices(m.name) : [m.name]), at = named.map(() => 0);
+  for (let moved = true; moved;) {
+    const count = new Map();
+    for (const [i, n] of names.entries()) count.set(n[at[i]], (count.get(n[at[i]]) || 0) + 1);
+    moved = false;
+    for (const [i, n] of names.entries()) if (count.get(n[at[i]]) > 1 && at[i] < n.length - 1) { at[i]++; moved = true; }
+  }
+  for (const [i, m] of named.entries()) m.short = names[i][at[i]];
   for (const m of out) {
     m.id = m.slot ? `slot ${m.slot}` : m.name;
-    m.short = m.node ? short(m.name) : m.name;
+    m.short ??= m.name;
     m.read = c.readings?.[m.name] || {};
     m.dead = m.node && !m.node.ready;
     m.title = m.slot ? `Slot ${m.slot} (${m.short})` : m.short;

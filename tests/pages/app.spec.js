@@ -97,6 +97,18 @@ test.describe('a dead Pi', () => {
     await expect(page.locator('#attention')).toBeHidden();
   });
 
+  test('has no heat colour, though its last temperature is known', async ({ page, dash }) => {
+    const cards = await open(page, dash, dead({ slots: ['a', 'b', 'c', ''] }));
+    const background = card => card.evaluate(b => getComputedStyle(b).backgroundColor);
+    expect(await lines(cards.nth(1))).toEqual(['b', '2', 'Down', 'not answering']);
+    expect(await background(cards.nth(1))).toBe(await background(cards.nth(3)));
+  });
+
+  test('isn’t listed as too hot or with a full disk, from its last readings', async ({ page, dash }) => {
+    await open(page, dash, dead({ readings: { a: reading(), b: reading({ temp: 85, peak: 86, disk: 90 }), c: reading() } }));
+    await expect(page.locator('#attention li')).toHaveText(['Slot 2 (b) stopped answering 1h 6m ago.']);
+  });
+
   test('has its details shown first, even with a hotter Pi, until another card is clicked', async ({ page, dash }) => {
     const cards = await open(page, dash, dead());
     const details = page.locator('#machine h3');
@@ -212,5 +224,54 @@ test.describe('names', () => {
     expect(await Promise.all((await cards.all()).map(async c => (await lines(c))[0]))).toEqual(['alpha', 'beta', 'storage']);
     await expect(cards.nth(0)).toHaveAccessibleName(/^Slot 1, talos-alpha, /);
     await expect(cards.nth(1)).toHaveAccessibleName(/^Slot 2, talos-beta, /);
+  });
+});
+
+// The names on the cards, in the tray's order, for nodes with the given names
+// and a machine outside the cluster for each name in outside.
+async function shown(page, dash, names, outside = []) {
+  const cards = await open(page, dash, {
+    nodes: names.map(n => pi(n)),
+    readings: Object.fromEntries([...names, ...outside].map(n => [n, reading()])),
+    slots: [...names, ...outside],
+  });
+  return Promise.all((await cards.all()).map(async c => (await lines(c))[0]));
+}
+
+test.describe('names that would be the same', () => {
+  test('nodes whose short names match show what comes after their shared start', async ({ page, dash }) => {
+    expect(await shown(page, dash, ['talos-pi-one', 'talos-pi-two', 'talos-nas-x'])).toEqual(['pi-one', 'pi-two', 'nas']);
+  });
+
+  test('names that are already different stay short', async ({ page, dash }) => {
+    expect(await shown(page, dash, ['talos-alpha', 'talos-beta', 'storage'])).toEqual(['alpha', 'beta', 'storage']);
+  });
+
+  test('a node whose short name is all of it after the start keeps it', async ({ page, dash }) => {
+    expect(await shown(page, dash, ['talos-pi', 'talos-pi-two'])).toEqual(['pi', 'pi-two']);
+  });
+
+  test('nodes with different starts and the same rest show their full names, and only those', async ({ page, dash }) => {
+    expect(await shown(page, dash, ['a-x', 'a-y', 'b-x', 'b-z'])).toEqual(['a-x', 'y', 'b-x', 'z']);
+  });
+
+  test('a node named like a machine outside the cluster shows its full name', async ({ page, dash }) => {
+    expect(await shown(page, dash, ['talos-pi', 'talos-b'], ['pi'])).toEqual(['talos-pi', 'b', 'pi']);
+  });
+
+  test('a longer name that matches another is lengthened again', async ({ page, dash }) => {
+    expect(await shown(page, dash, ['a', 'a-a', 'a-a-a'])).toEqual(['a', 'a-a', 'a-a-a']);
+  });
+
+  test('a node whose start nobody shares keeps it', async ({ page, dash }) => {
+    expect(await shown(page, dash, ['rack-pi', 'talos-a', 'talos-b'])).toEqual(['rack-pi', 'a', 'b']);
+  });
+
+  test('the list of what needs attention uses the name on the card', async ({ page, dash }) => {
+    await open(page, dash, {
+      nodes: [pi('talos-pi-one'), pi('talos-pi-two', { ready: false, since: ago(4000) })],
+      readings: { 'talos-pi-one': reading(), 'talos-pi-two': reading() },
+    });
+    await expect(page.locator('#attention li')).toHaveText(['Slot 2 (pi-two) stopped answering 1h 6m ago.']);
   });
 });
