@@ -34,6 +34,28 @@ test.describe('links', () => {
     expect(await html(box)).toBe('<p>It lives at <a href="go/https://example.com/runbooks/disks">https://example.com/runbooks/disks</a>. Open it.</p>');
   });
 
+  test("a pair of parentheses in a named link's address belongs to it", async ({ page, dash }) => {
+    const box = await draw(page, dash, 'Read [the page](https://example.com/a_(b)).');
+    expect(await html(box)).toBe('<p>Read <a href="go/https://example.com/a_(b)">the page</a>.</p>');
+  });
+
+  test("a later ) closes a ( in a named link's address", async ({ page, dash }) => {
+    const box = await draw(page, dash, 'See ([x](a(b)) first.');
+    expect(await html(box)).toBe('<p>See (<a href="go/a(b)">x</a> first.</p>');
+  });
+
+  test('a named link inside parentheses ends at the first )', async ({ page, dash }) => {
+    const box = await draw(page, dash, 'See ([x](a.md)) first.');
+    expect(await html(box)).toBe('<p>See (<a href="go/a.md">x</a>) first.</p>');
+  });
+
+  test("a ( that nothing closes stays in a named link's address", async ({ page, dash }) => {
+    const end = await draw(page, dash, 'See [x](a(b)');
+    expect(await html(end)).toBe('<p>See <a href="go/a(b">x</a></p>');
+    const space = await draw(page, dash, 'See [x](a(b) first.');
+    expect(await html(space)).toBe('<p>See <a href="go/a(b">x</a> first.</p>');
+  });
+
   test("a link that link refuses shows as text", async ({ page, dash }) => {
     const box = await draw(page, dash, 'Not [this one](ftp://files.example.com/x), <https://no.example.com/> or https://nope.example.com/x.',
       ['ftp://files.example.com/x', 'https://no.example.com/', 'https://nope.example.com/x']);
