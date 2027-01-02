@@ -141,3 +141,19 @@ test.describe('at 1280 pixels', () => {
     }
   });
 });
+
+test.describe('at 375 pixels', () => {
+  test.use({ viewport: { width: 375, height: 800 } });
+
+  test('in a row where some names take two lines, the bars and names line up', async ({ page, dash }) => {
+    await open(page, dash, SIX);
+    const row = (await placed(page)).filter(a => a.button.top === 0);
+    expect(row.map(a => [a.label, a.name.lines])).toEqual([['Network 6', 1], ['Storage 5', 1], ['Monitoring 4', 2], ['Power 3', 1]]);
+    for (const { label, button, bar, name } of row) {
+      expect(button.height, `the height of ${label}`).toBe(71.5);
+      expect(bar.top, `the top of ${label}'s bar`).toBe(0);
+      expect(bar.height, `the height of ${label}'s bar`).toBe(22);
+      expect(name.top, `the top of ${label}'s name`).toBeCloseTo(29, 1);
+    }
+  });
+});
