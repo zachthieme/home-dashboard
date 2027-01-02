@@ -207,13 +207,14 @@ test.describe('when it refreshes', () => {
 });
 
 test.describe('its buttons', () => {
-  const TWO = [BOARD, pi('example-board-two', '02:00:00:00:00:02')];
+  // Whatever is sent is the middle one of three, so sending the first or the last in its place is noticed.
+  const THREE = [BOARD, pi('example-board-two', '02:00:00:00:00:02'), pi('example-board-three', '02:00:00:00:00:03')];
   const erase = page => page.getByRole('button', { name: 'Erase and install' });
   const check = page => page.getByRole('button', { name: 'Only check it' });
   const started = dash => dash.sent.filter(s => s.path === 'api/setup/start').map(s => s.body);
 
   test("Erase and install is off until the chosen Pi's exact name is typed, and off again after picking another", async ({ page, dash }) => {
-    await dash.open('setup.html', { 'api/setup': answer({ boards: TWO }) });
+    await dash.open('setup.html', { 'api/setup': answer({ boards: THREE }) });
     await page.getByRole('button', { name: /example-board-one/ }).click();
     const confirm = page.locator('#confirm');
     await expect(erase(page)).toBeDisabled();
@@ -230,9 +231,9 @@ test.describe('its buttons', () => {
     await expect(erase(page)).toBeDisabled();
   });
 
-  // The last job was a check of the first Pi, so sending the first Pi, or the last job's, in place of the chosen one is noticed.
+  // The last job was a check of the first Pi, so sending the first Pi, the last one, or the last job's, in place of the chosen one is noticed.
   const lastOnFirst = answer({
-    boards: TWO,
+    boards: THREE,
     job: job('check', 'done', ['Waiting for the Pi to start from the network', 'Found 2 drives'], { disks: '/dev/nvme0n1 NVMe drive; /dev/sda USB stick' }),
   });
 
@@ -242,7 +243,7 @@ test.describe('its buttons', () => {
     await expect(page.locator('#disk option')).toHaveText(['The only drive in it']);
   });
 
-  test('Erase and install sends the chosen Pi, not the first one or the last job\'s', async ({ page, dash }) => {
+  test('Erase and install sends the chosen Pi, not the first one, the last one or the last job\'s', async ({ page, dash }) => {
     await dash.open('setup.html', { 'api/setup': lastOnFirst, 'api/setup/start': {} });
     await page.getByRole('button', { name: /example-board-two/ }).click();
     await page.locator('#password').fill('a password');
@@ -251,7 +252,7 @@ test.describe('its buttons', () => {
     await expect.poll(() => started(dash)).toEqual([{ name: 'example-board-two', mode: 'install', image: 'pi5.raw', disk: 'auto', password: 'a password' }]);
   });
 
-  test('Only check it sends the chosen Pi, not the first one or the last job\'s', async ({ page, dash }) => {
+  test('Only check it sends the chosen Pi, not the first one, the last one or the last job\'s', async ({ page, dash }) => {
     await dash.open('setup.html', { 'api/setup': lastOnFirst, 'api/setup/start': {} });
     await page.getByRole('button', { name: /example-board-two/ }).click();
     await page.locator('#password').fill('a password');
@@ -259,15 +260,19 @@ test.describe('its buttons', () => {
     await expect.poll(() => started(dash)).toEqual([{ name: 'example-board-two', mode: 'check', image: 'pi5.raw', disk: 'auto', password: 'a password' }]);
   });
 
-  // Two images, and the drives a check of example-board-two found, so that what it sends is what was chosen, not the first of each.
+  // Three images, and the three drives a check of example-board-two found, so that what it sends is what was chosen, not the first or the last of each.
+  // The last job is on the chosen Pi here, as only then are its drives offered.
   const choices = answer({
-    boards: TWO,
-    images: { ...IMAGES, 'pi5-next.raw': { model: 'Raspberry Pi 5', talos: 'v1.13.0' } },
-    job: job('check', 'done', ['Waiting for the Pi to start from the network', 'Found 2 drives'], { name: TWO[1].name, mac: TWO[1].mac, disks: '/dev/nvme0n1 NVMe drive; /dev/sda USB stick' }),
+    boards: THREE,
+    images: { ...IMAGES, 'pi5-next.raw': { model: 'Raspberry Pi 5', talos: 'v1.13.0' }, 'pi5-later.raw': { model: 'Raspberry Pi 5', talos: 'v1.14.0' } },
+    job: job('check', 'done', ['Waiting for the Pi to start from the network', 'Found 3 drives'],
+      { name: THREE[1].name, mac: THREE[1].mac, disks: '/dev/nvme0n1 NVMe drive; /dev/sda USB stick; /dev/sdb USB drive' }),
   });
   async function choose(page) {
     await page.getByRole('button', { name: /example-board-two/ }).click();
+    await expect(page.locator('#image option')).toHaveText(['Talos v1.12.0 for Raspberry Pi 5', 'Talos v1.13.0 for Raspberry Pi 5', 'Talos v1.14.0 for Raspberry Pi 5']);
     await page.locator('#image').selectOption('pi5-next.raw');
+    await expect(page.locator('#disk option')).toHaveText(['The only drive in it', '/dev/nvme0n1 NVMe drive', '/dev/sda USB stick', '/dev/sdb USB drive']);
     await page.locator('#disk').selectOption('/dev/sda');
     await page.locator('#password').fill('a password');
   }
