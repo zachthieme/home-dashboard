@@ -134,6 +134,25 @@ func TestRunbooksChangelogInFolder(t *testing.T) {
 			t.Errorf("RUNBOOKS_URL %q: the runbooks' source is %q, want it as given", c.url, source)
 		}
 	}
+
+	// With RUNBOOKS_REPO too, the folder's is shown until GitHub is read, and
+	// then the one read, with its own folder.
+	top := true
+	gh := fakeRunbooksRepo(t, "runbooks", &top)
+	s := New(store.New(), nil, nil, false, false, nil, "")
+	s.EnableRunbooks(dir, "https://github.com/you/repo/blob/main/runbooks/")
+	s.SetChangelog("# Changelog\n\nOurs.\n")
+	if lab, _ := labChangelog(t, s); lab.Text != "A new Pi." || lab.Source != "https://github.com/you/repo/blob/main/runbooks/" {
+		t.Errorf("before GitHub is read: %+v, want RUNBOOKS_DIR's, in the folder", lab)
+	}
+	files, err := gh.Markdown(t.Context(), "me/lab", "runbooks", "CHANGELOG.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.SetRunbooks(files)
+	if lab, _ := labChangelog(t, s); lab.Text != "At the top." || lab.Source != "https://github.com/you/repo/blob/main/" {
+		t.Errorf("once GitHub is read: %+v, want the top-level one, at the top", lab)
+	}
 }
 
 // fakeRunbooksRepo stands in for GitHub: a repo with a.md and a CHANGELOG.md in

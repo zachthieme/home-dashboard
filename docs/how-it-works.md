@@ -93,6 +93,8 @@ The runbooks come from a GitHub repo or from a folder. [The settings](settings.m
 
 - A `README.md` among the files is what the page opens on, before a runbook is picked. Below it are the open issues of the repos in [`GITHUB_REPOS`](settings.md#github).
 - A `CHANGELOG.md` among the files is listed apart, next to the dashboard's own changelog, which is built into the binary.
+- "Edit on GitHub" on the lab's changelog, and the relative links in it, go from that changelog's own folder. For the repo's top-level `CHANGELOG.md`, that's [`RUNBOOKS_URL`](settings.md#runbooks) with as many folders taken off the end as `RUNBOOKS_PATH` has, such as two for `docs/runbooks`. For one among the runbooks, it's the runbooks' folder. Each read from GitHub works it out again, so the links follow the text when the top-level one appears or goes. Links to a runbook by its file name, and to headings, stay in the page.
+- The dashboard's own changelog has no "Edit on GitHub". Without `RUNBOOKS_URL` nothing has one, and relative links show as text.
 
 ### What Markdown it understands
 

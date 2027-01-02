@@ -58,13 +58,12 @@ func changelogFolder(source, at string) string {
 		return ""
 	}
 	source = strings.TrimSuffix(source, "/") + "/"
-	up := path.Dir(at) + "/" // such as "../../" or "./"
+	up := path.Dir(at) // such as "../.." or "."
 	base, err := url.Parse(source)
-	ref, err2 := url.Parse(up)
-	if up == "./" || err != nil || err2 != nil {
+	if up == "." || err != nil {
 		return source
 	}
-	return base.ResolveReference(ref).String()
+	return base.ResolveReference(&url.URL{Path: up + "/"}).String()
 }
 
 // readRunbooks reads the folder each time, so an update to a mounted ConfigMap
