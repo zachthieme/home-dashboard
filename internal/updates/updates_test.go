@@ -155,6 +155,10 @@ func TestOfTwoRunningVersionsTheLowestCounts(t *testing.T) {
 func TestAppsMissingFromEitherSide(t *testing.T) {
 	// Talos has no updates_running series; Omni isn't in UPDATES_RELEASES.
 	checkShown(t, talosTracker(t, "v1.11.0", running("Omni", "1.0.0")).View(), "Talos ?")
+	// Talos has no updates_running series, but is in updates_ready.
+	tr := talosTracker(t, "v1.11.0")
+	_ = tr.SetMetrics(t0, Reading{CheckOK: true, Ready: []Ready{ready("Talos", "1.10.0", "1.11.0")}}, nil)
+	checkShown(t, tr.View(), "Talos 1.10.0 → 1.11.0")
 }
 
 func TestTheRowsAreSortedByNameIgnoringCase(t *testing.T) {
@@ -254,6 +258,10 @@ func TestWhenTheCheckIsntWorking(t *testing.T) {
 			// updates_ready's rows as they were, Talos's among them, though
 			// the new updates_running has it up to date.
 			checkShown(t, v, "Omni 1.0 → 1.1", "Talos 1.9.0 → 1.9.1")
+			// Nor does updates_running add anything for Talos when its release
+			// is newer than what's running.
+			_ = tr.SetRelease("siderolabs/talos", "v1.12.0", nil)
+			checkShown(t, tr.View(), "Omni 1.0 → 1.1", "Talos 1.9.0 → 1.9.1")
 		})
 	}
 	t.Run("while an app only in updates_running changes version", func(t *testing.T) {

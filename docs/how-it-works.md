@@ -50,11 +50,11 @@ Something else has to put these in VictoriaMetrics. Each series' value is 1 unle
 | `updates_check_ok` | 1 when `updates_ready` can be trusted, 0 when whatever fills it is broken. It's needed whenever updates are on, even with no `updates_ready`: without it, the check is taken to be broken. |
 | `updates_running{app,version}` | This version of this app is running. The dashboard looks up its newest release itself: GitHub's latest release of the app's repo in [`UPDATES_RELEASES`](settings.md#updates), without a leading `v`. GitHub leaves pre-releases out. |
 
-- Versions are compared as numbers, part by part, so 1.10.0 is newer than 1.9.0, and missing parts count as 0, so 1.10 is the same as 1.10.0. An app with a version that has a part that isn't a number, in either metric or in its release, couldn't be checked.
+- Versions are compared as numbers, part by part, so 1.10.0 is newer than 1.9.0, and missing parts count as 0, so 1.10 is the same as 1.10.0. An app with a version that has a part that isn't a number, in either metric, couldn't be checked.
 - An app with several rows in `updates_ready` shows the lowest `current` and the highest `latest`.
 - Of several running versions of an app, such as during an upgrade, the lowest counts. It's an update only when the release is newer.
 - An app in both metrics is shown as `updates_ready` says.
-- An app in `UPDATES_RELEASES` with no `updates_running` couldn't be checked. One in `updates_running` but not in `UPDATES_RELEASES` is left out.
+- An app in `UPDATES_RELEASES` couldn't be checked when it's in neither `updates_running` nor `updates_ready`. One in `updates_running` but not in `UPDATES_RELEASES` is left out.
 
 ## Open issues
 
