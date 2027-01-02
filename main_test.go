@@ -1398,6 +1398,7 @@ func TestReadUpdatesSetup(t *testing.T) {
 	}{
 		{name: "unset", vars: map[string]string{"METRICS_URL": metrics, "UPDATES_RELEASES": "Talos=siderolabs/talos"}, wantApps: []string{"Talos"}},
 		{name: "anything but true", vars: map[string]string{"UPDATES": "yes", "METRICS_URL": metrics}},
+		{name: "TRUE, not in lower case", vars: map[string]string{"UPDATES": "TRUE", "METRICS_URL": metrics}},
 		{name: "true", vars: map[string]string{"UPDATES": " true ", "METRICS_URL": metrics}, wantOn: true},
 		{name: "true with releases", vars: map[string]string{"UPDATES": "true", "METRICS_URL": metrics, "UPDATES_RELEASES": "Talos=siderolabs/talos, Omni=siderolabs/omni,"},
 			wantOn: true, wantApps: []string{"Talos", "Omni"}},
