@@ -225,6 +225,18 @@ test.describe('names', () => {
     await expect(cards.nth(0)).toHaveAccessibleName(/^Slot 1, talos-alpha, /);
     await expect(cards.nth(1)).toHaveAccessibleName(/^Slot 2, talos-beta, /);
   });
+
+  test('a clicked card’s details are headed with its full name', async ({ page, dash }) => {
+    const cards = await open(page, dash, {
+      nodes: [pi('talos-alpha'), pi('talos-beta')],
+      readings: { 'talos-alpha': reading(), 'talos-beta': reading() },
+    });
+    const details = page.locator('#machine h3');
+    await cards.nth(1).click();
+    await expect(details).toHaveText('talos-beta');
+    await cards.nth(0).click();
+    await expect(details).toHaveText('talos-alpha');
+  });
 });
 
 // The names on the cards, in the tray's order, for nodes with the given names
@@ -257,6 +269,10 @@ test.describe('names that would be the same', () => {
 
   test('a node named like a machine outside the cluster shows its full name', async ({ page, dash }) => {
     expect(await shown(page, dash, ['talos-pi', 'talos-b'], ['pi'])).toEqual(['talos-pi', 'b', 'pi']);
+  });
+
+  test('a machine outside the cluster keeps the start it shares with the nodes', async ({ page, dash }) => {
+    expect(await shown(page, dash, ['talos-a', 'talos-b'], ['talos-nas'])).toEqual(['a', 'b', 'talos-nas']);
   });
 
   test('a longer name that matches another is lengthened again', async ({ page, dash }) => {
