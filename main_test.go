@@ -321,6 +321,10 @@ type fakeSource struct {
 	// held gets a path when a request for it arrives that is held open until
 	// it's cut short. It's made outside the bubble, as the server is.
 	held chan string
+	// giveUp is closed heldWait after the server starts, in real time, by a
+	// timer made outside the bubble: the bubble's clock stands still while a
+	// test waits for a held request.
+	giveUp chan struct{}
 
 	// Used only by the test's own goroutine, in the bubble.
 	seen   int
@@ -352,7 +356,9 @@ func (v sourceVisit) String() string { return fmt.Sprintf("%v %s", v.at, strings
 // only takes https.
 func startFakeSource(t *testing.T, https bool, trim string) *fakeSource {
 	t.Helper()
-	f := &fakeSource{trim: trim, answers: map[string]sourceAnswer{}, held: make(chan string, 16)}
+	f := &fakeSource{trim: trim, answers: map[string]sourceAnswer{}, held: make(chan string, 16), giveUp: make(chan struct{})}
+	giveUp := time.AfterFunc(heldWait, func() { close(f.giveUp) })
+	t.Cleanup(func() { giveUp.Stop() })
 	f.Server = httptest.NewUnstartedServer(http.HandlerFunc(f.serve))
 	f.Config.SetKeepAlivesEnabled(false)
 	f.Config.ErrorLog = log.New(io.Discard, "", 0) // not into the logs a test checks
@@ -381,6 +387,27 @@ func (f *fakeSource) serve(w http.ResponseWriter, r *http.Request) {
 	default:
 		w.WriteHeader(a.status)
 		_, _ = io.WriteString(w, a.body)
+	}
+}
+
+// heldWait is how long a test waits, in real time from when its fake source
+// starts, for requests to be held open: long enough for a busy machine, and
+// short enough that a request that never comes fails the test, in place of
+// hanging it until Go's own timeout.
+const heldWait = 20 * time.Second
+
+// awaitHeld waits for n requests to f to be held open. If they don't all come
+// within heldWait, it fails the test, saying what wasn't asked for. A test
+// that uses it must stop its loop in a defer, or synctest reports a deadlock
+// in place of the message.
+func (f *fakeSource) awaitHeld(t *testing.T, n int, what string) {
+	t.Helper()
+	for i := range n {
+		select {
+		case <-f.held:
+		case <-f.giveUp:
+			t.Fatalf("never asked for %s: %d of %d requests held open within %v of real time", what, i, n, heldWait)
+		}
 	}
 }
 
@@ -730,11 +757,12 @@ func TestPollUnifiStopsWithoutStoringAReadCutShort(t *testing.T) {
 			f.set(unifiHealthPath, unifiHealth(100))
 			f.set(unifiDevicesPath, unifiDevices("first"))
 			srv, stop := startPollUnifi(t, f)
+			defer stop()
 			c := startSourceClock(f)
 
 			f.set(unifiHealthPath, held)
 			c.sleepUntil(5 * time.Minute) // exactly when the next read is due
-			<-f.held
+			f.awaitHeld(t, 1, "UniFi's health")
 			stop()
 			checkGateway(t, srv, true, 800, 0, c.start)
 			checkDevices(t, srv, "first")
@@ -748,12 +776,13 @@ func TestPollUnifiStopsWithoutStoringAReadCutShort(t *testing.T) {
 			f.set(unifiHealthPath, unifiHealth(100))
 			f.set(unifiDevicesPath, unifiDevices("first"))
 			srv, stop := startPollUnifi(t, f)
+			defer stop()
 			c := startSourceClock(f)
 
 			f.set(unifiHealthPath, unifiHealth(200))
 			f.set(unifiDevicesPath, held)
 			c.sleepUntil(5 * time.Minute)
-			<-f.held
+			f.awaitHeld(t, 1, "UniFi's devices")
 			stop()
 			// Health was stored before devices were asked for.
 			checkGateway(t, srv, true, 1600, 5*time.Minute, c.start)
@@ -1047,14 +1076,15 @@ func TestPollClusterMetricsFailingIsNotAClusterFailure(t *testing.T) {
 func TestPollClusterStopsWithoutStoringAReadCutShort(t *testing.T) {
 	for _, tc := range []struct {
 		name     string
+		what     string                             // what's held open
 		inFlight int                                // requests held open when it's cut short
 		hold     func(f, m *fakeSource) *fakeSource // returns the one holding them
 	}{
-		{"during health", 1, func(f, _ *fakeSource) *fakeSource {
+		{"during health", "the cluster's health", 1, func(f, _ *fakeSource) *fakeSource {
 			f.set(kubeNodesPath, held)
 			return f
 		}},
-		{"during metrics", 9, func(f, m *fakeSource) *fakeSource {
+		{"during metrics", "the machines' metrics", 9, func(f, m *fakeSource) *fakeSource {
 			f.set(kubeNodesPath, kubeNodes(false)) // read, but not stored
 			m.set(metricsPath, held)
 			return m
@@ -1067,13 +1097,12 @@ func TestPollClusterStopsWithoutStoringAReadCutShort(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				logs := captureSourceLogs(t)
 				srv, stop := startPollCluster(t, f, m)
+				defer stop()
 				c := startSourceClock(f, m)
 
 				holding := tc.hold(f, m)
 				c.sleepUntil(5 * time.Minute)
-				for range tc.inFlight {
-					<-holding.held
-				}
+				holding.awaitHeld(t, tc.inFlight, tc.what)
 				stop()
 				checkCluster(t, srv, c.start, clusterShown{ok: true, updated: 0, metricsOK: true, nodeReady: true, app: "up"})
 				checkLogs(t, logs)
@@ -1166,11 +1195,12 @@ func TestPollAlertsStopsWithoutStoringAReadCutShort(t *testing.T) {
 		logs := captureSourceLogs(t)
 		f.set(alertsPath, firing("First"))
 		srv, _, stop := startPollAlerts(f)
+		defer stop()
 		c := startSourceClock(f)
 
 		f.set(alertsPath, held)
 		c.sleepUntil(5 * time.Minute)
-		<-f.held
+		f.awaitHeld(t, 1, "Alertmanager's alerts")
 		stop()
 		checkAlerts(t, srv, c.start, true, "First", 0)
 		checkLogs(t, logs)
@@ -1265,11 +1295,12 @@ func TestPollTrayStopsWithoutStoringAReadCutShort(t *testing.T) {
 		logs := captureSourceLogs(t)
 		f.set(trayPath, trayBays("pi2"))
 		srv, stop := startPollTray(f)
+		defer stop()
 		c := startSourceClock(f)
 
 		f.set(trayPath, held)
 		c.sleepUntil(5 * time.Minute)
-		<-f.held
+		f.awaitHeld(t, 1, "NetBox's tray")
 		stop()
 		checkTray(t, srv, c.start, true, "pi2", 0)
 		checkLogs(t, logs)
