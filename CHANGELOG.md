@@ -22,10 +22,12 @@
 - [internal] The page tests now check the last unchecked parts of the runbooks' Markdown (two bold parts, code blocks' blank lines and spaces, formatting in header cells, and HTML staying text in a few more places), and that a runbook's links to javascript:, data: and ftp: addresses show as text (#29).
 - [internal] A shutdown test whose read is never cut short fails after 20 seconds, naming the path it was reading, instead of hanging until Go's 10-minute limit (#25).
 - [internal] Tests now catch six mistakes in updates that none did before: a newer release adding a row for an app in `updates_ready` while the check isn't working, `UPDATES=TRUE` turning updates on, the metrics note giving when the check last worked, an app's name put in as HTML, the icon after the link menus, and its list staying open when it goes away (#30).
+- [internal] The Setup page's tests now really fail its request to the dashboard, and send it an error 500 with a normal-looking answer, on the first request and after one that worked, so a page that showed no notice for either would fail them. They also catch the last job naming the first of three Pis, and the Runbooks page's tests catch a runbook's links to `http:` addresses being refused. The page tests' helper now says that only a function returning `null` fails a request, and that a plain `null` is sent as JSON (#31).
 
 **Documentation:**
 - [internal] The contributing guide lists all ten changelog groups in vetinari's order, adding Architecture, Testing and Code quality, and says Testing is for changes only to tests or how they're run (#27).
 - [ops] How updates are worked out no longer says a release whose tag isn't numbers always leaves an app unchecked, and says an app in `UPDATES_RELEASES` but not `updates_running` is shown from `updates_ready` when it's there (#30).
+- [ops] The rules for updates now say first that an app in `updates_ready` is shown from it, and are true in every case: when the check has never worked, when an app's release has never been read, and for versions that aren't numbers. The settings say that the token needs `Contents` on private repos in `UPDATES_RELEASES`, and the docs say that the updates icon's `?` is amber (#32).
 
 ### Collected changes — January 1, 2027
 
