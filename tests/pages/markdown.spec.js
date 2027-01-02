@@ -215,6 +215,36 @@ test.describe('safety', () => {
     await expect(box.locator('.code code')).toHaveText(tags[0]);
     expect(await page.evaluate(() => window.ran)).toBeUndefined();
   });
+
+  test('HTML in inline code shows as text and never becomes an element', async ({ page, dash }) => {
+    const box = await draw(page, dash, `Run \`${tags[0]}\` and \`${tags[1]}\`.`);
+    await expect(box.locator('img, script')).toHaveCount(0);
+    await expect(box.locator('code')).toHaveText(tags);
+    expect(await page.evaluate(() => window.ran)).toBeUndefined();
+  });
+
+  test('HTML before bold, emphasis, inline code or a link shows as text and never becomes an element', async ({ page, dash }) => {
+    const box = await draw(page, dash, [
+      `${tags[0]} before **bold**.`, '',
+      `${tags[1]} before *emphasis*.`, '',
+      `${tags[0]} before \`code\`.`, '',
+      `${tags[1]} before [a link](a.md).`,
+    ].join('\n'));
+    await expect(box.locator('img, script')).toHaveCount(0);
+    await expect(box.locator('p')).toHaveText([
+      `${tags[0]} before bold.`, `${tags[1]} before emphasis.`, `${tags[0]} before code.`, `${tags[1]} before a link.`,
+    ]);
+    await expect(box.locator('p > :is(strong, em, code, a)')).toHaveText(['bold', 'emphasis', 'code', 'a link']);
+    expect(await page.evaluate(() => window.ran)).toBeUndefined();
+  });
+
+  test("HTML inside bold, emphasis or a link's name shows as text and never becomes an element", async ({ page, dash }) => {
+    const box = await draw(page, dash, `In **${tags[0]}**, *${tags[1]}* and [${tags[0]}](a.md).`);
+    await expect(box.locator('img, script')).toHaveCount(0);
+    await expect(box.locator('p > :is(strong, em, a)')).toHaveText([tags[0], tags[1], tags[0]]);
+    await expect(box.locator('a')).toHaveAttribute('href', 'go/a.md');
+    expect(await page.evaluate(() => window.ran)).toBeUndefined();
+  });
 });
 
 test('one whole runbook', async ({ page, dash }) => {
@@ -233,8 +263,10 @@ test('one whole runbook', async ({ page, dash }) => {
     'a clip at the back.',
     '   - Keep the *screws*.',
     '   - Don’t touch the board.',
-    '3. Put the new one in.', '',
+    '3. Put the new one in.',
+    '4. Note it with `echo \'<b>swapped</b>\' >> notes.html`.', '',
     '### If it won’t start', '',
+    'If the log says <span class="err">no disk</span>, **stop** and read the table.', '',
     '| What you see | What to do |', '|---|---|',
     '| `no disk` | Check the cable, then see [disks](disks.md) |',
     '| a \\| in the log | Nothing |', '',
@@ -249,8 +281,9 @@ test('one whole runbook', async ({ page, dash }) => {
     '<h3 data-at="steps">Steps</h3>',
     '<ol start="1"><li>Drain the node:<div class="code"><pre tabindex="0"><code>kubectl drain example-worker-one \\\n  --ignore-daemonsets</code></pre></div></li>',
     '<li>Take the drive out. It is held by two screws, and a clip at the back.<ul><li>Keep the <em>screws</em>.</li><li>Don’t touch the board.</li></ul></li>',
-    '<li>Put the new one in.</li></ol>',
+    '<li>Put the new one in.</li><li>Note it with <code>echo \'&lt;b&gt;swapped&lt;/b&gt;\' &gt;&gt; notes.html</code>.</li></ol>',
     '<h4 data-at="if-it-wont-start">If it won’t start</h4>',
+    '<p>If the log says &lt;span class="err"&gt;no disk&lt;/span&gt;, <strong>stop</strong> and read the table.</p>',
     '<div class="wide"><table><thead><tr><th>What you see</th><th>What to do</th></tr></thead><tbody>',
     '<tr><td><code>no disk</code></td><td>Check the cable, then see <a href="go/disks.md">disks</a></td></tr>',
     '<tr><td>a | in the log</td><td>Nothing</td></tr></tbody></table></div>',
