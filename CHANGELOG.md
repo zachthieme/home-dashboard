@@ -27,7 +27,7 @@
 **Documentation:**
 - [internal] The contributing guide lists all ten changelog groups in vetinari's order, adding Architecture, Testing and Code quality, and says Testing is for changes only to tests or how they're run (#27).
 - [ops] How updates are worked out no longer says a release whose tag isn't numbers always leaves an app unchecked, and says an app in `UPDATES_RELEASES` but not `updates_running` is shown from `updates_ready` when it's there (#30).
-- [ops] The rules for updates now say first that an app in `updates_ready` is shown from it, and are true in every case: when the check has never worked, when an app's release has never been read, and for versions that aren't numbers. The settings say that the token needs `Contents` on private repos in `UPDATES_RELEASES`, and the docs say that the updates icon's `?` is amber (#32).
+- [ops] The rules for updates now say first that an app in `updates_ready` is shown from it, and are true in every case: when the check has never worked, when an app's release has never been read, and for versions that aren't numbers. The settings say that the token needs `Contents` on private repos in `UPDATES_RELEASES`, and the docs no longer say that the updates icon is never amber: only its number isn't (#32).
 
 ### Collected changes — January 1, 2027
 
