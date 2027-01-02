@@ -99,3 +99,45 @@ test.describe('at 375 pixels', () => {
     expect(await sideways(page)).toBe(0);
   });
 });
+
+// Where each area's colour bar and name are, in pixels from the top left of
+// the row of areas. A name is measured by a Range over its text, not by its
+// <span>'s box, which can change size although the text doesn't move.
+const placed = page => page.locator('.parts button').evaluateAll(buttons => buttons.map(b => {
+  const row = b.parentElement.getBoundingClientRect(), box = b.getBoundingClientRect(), bar = b.querySelector('i').getBoundingClientRect();
+  const text = document.createRange();
+  text.selectNodeContents(b.querySelector('span'));
+  const name = text.getBoundingClientRect();
+  return {
+    label: b.querySelector('span').textContent,
+    button: { top: box.top - row.top, bottom: box.bottom - row.top, height: box.height },
+    bar: { left: bar.left - row.left, top: bar.top - row.top, width: bar.width, height: bar.height },
+    name: { left: name.left - row.left, top: name.top - row.top, lines: Math.round(name.height / 19) },
+  };
+}));
+
+test.describe('at 1280 pixels', () => {
+  test.use({ viewport: { width: 1280, height: 800 } });
+
+  // Measured on the styles before #20.
+  test('where every name fits on one line, the bars and names are where they were', async ({ page, dash }) => {
+    await open(page, dash, [['network', 4], ['storage', 3], ['monitoring', 2], ['bug', 1]]);
+    const before = [
+      { label: 'Network 4', left: 0, width: 467.453 },
+      { label: 'Storage 3', left: 470.453, width: 350.594 },
+      { label: 'Monitoring 2', left: 824.047, width: 233.719 },
+      { label: 'Other 1', left: 1060.766, width: 116.859 },
+    ];
+    const areas = await placed(page);
+    expect(areas.map(a => a.label)).toEqual(before.map(b => b.label));
+    for (const [n, { label, left, width }] of before.entries()) {
+      const { bar, name } = areas[n];
+      expect(bar.left, `the left of ${label}'s bar`).toBeCloseTo(left, 1);
+      expect(bar.top, `the top of ${label}'s bar`).toBeCloseTo(0, 1);
+      expect(bar.width, `the width of ${label}'s bar`).toBeCloseTo(width, 1);
+      expect(bar.height, `the height of ${label}'s bar`).toBe(22);
+      expect(name.left, `the left of ${label}'s name`).toBeCloseTo(left, 1);
+      expect(name.top, `the top of ${label}'s name`).toBeCloseTo(29, 1);
+    }
+  });
+});
