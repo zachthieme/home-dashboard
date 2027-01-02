@@ -21,9 +21,11 @@
 - [internal] The Setup page's tests now send the middle one of three Pis, images and drives, so sending the first or the last in place of the chosen one fails them. They also check that the error, the stages, the title and hint, the drives hint, the "Type … to confirm" label, the last job's Pi and the count of Pis in the cluster can be seen; that a failed check says what's next; that picking another Pi clears the error; that Stop waiting's password goes once it worked; and that a name with a space inside it isn't accepted (#28).
 - [internal] The page tests now check the last unchecked parts of the runbooks' Markdown (two bold parts, code blocks' blank lines and spaces, formatting in header cells, and HTML staying text in a few more places), and that a runbook's links to javascript:, data: and ftp: addresses show as text (#29).
 - [internal] A shutdown test whose read is never cut short fails after 20 seconds, naming the path it was reading, instead of hanging until Go's 10-minute limit (#25).
+- [internal] Tests now catch six mistakes in updates that none did before: a newer release adding a row for an app in `updates_ready` while the check isn't working, `UPDATES=TRUE` turning updates on, the metrics note giving when the check last worked, an app's name put in as HTML, the icon after the link menus, and its list staying open when it goes away (#30).
 
 **Documentation:**
 - [internal] The contributing guide lists all ten changelog groups in vetinari's order, adding Architecture, Testing and Code quality, and says Testing is for changes only to tests or how they're run (#27).
+- [ops] How updates are worked out no longer says a release whose tag isn't numbers always leaves an app unchecked, and says an app in `UPDATES_RELEASES` but not `updates_running` is shown from `updates_ready` when it's there (#30).
 
 ### Collected changes — January 1, 2027
 
