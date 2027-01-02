@@ -68,7 +68,7 @@ Either `RUNBOOKS_REPO` or `RUNBOOKS_DIR` turns on [the Runbooks page](how-it-wor
 | `RUNBOOKS_REPO` | none | `owner/name` whose runbooks the Runbooks page reads from GitHub. The token it needs is under [GitHub](#github). |
 | `RUNBOOKS_PATH` | `runbooks` | The folder in `RUNBOOKS_REPO` that holds the runbooks |
 | `RUNBOOKS_DIR` | none | A folder of Markdown files for the Runbooks page, used when `RUNBOOKS_REPO` isn't set or hasn't been read yet |
-| `RUNBOOKS_URL` | none | That folder's web address, ending in `/`, such as `https://github.com/you/repo/blob/main/runbooks/`: where "Edit on GitHub" and links to other files go |
+| `RUNBOOKS_URL` | none | The runbooks folder's web address, ending in `/`, such as `https://github.com/you/repo/blob/main/runbooks/`: where "Edit on GitHub" and links to other files go. It's the address of the folder in `RUNBOOKS_PATH`, and `RUNBOOKS_DIR`, with a `CHANGELOG.md` in it, is taken to be at that address too. The lab's changelog at the top of the repo has [its own](how-it-works.md#what-the-page-shows). |
 
 ## Alerts
 

@@ -3,22 +3,27 @@ package web
 import (
 	"log/slog"
 	"net/http"
+	"net/url"
 	"os"
+	"path"
 	"path/filepath"
 	"slices"
 	"strings"
+
+	"github.com/zachthieme/home-dashboard/internal/github"
 )
 
 // EnableRunbooks turns on the Runbooks page. dir holds Markdown files, and is
 // used until SetRunbooks is called (it may be empty); source is the web address
-// of their folder, for the links in them that leave it.
+// of their folder, for the links in them that leave it. A changelog among the
+// files of dir is taken to be in that folder too.
 func (s *Server) EnableRunbooks(dir, source string) {
 	s.runbooksOn, s.runbooks, s.runbookSource = true, dir, source
 }
 
-// SetRunbooks gives the runbooks as read from elsewhere, such as GitHub: file
-// name to Markdown. From then on the folder isn't read.
-func (s *Server) SetRunbooks(files map[string]string) {
+// SetRunbooks gives the runbooks as read from GitHub, with where each file is
+// relative to the runbooks' folder. From then on the folder isn't read.
+func (s *Server) SetRunbooks(files github.MarkdownFiles) {
 	s.mu.Lock()
 	s.fetched = files
 	s.mu.Unlock()
@@ -35,6 +40,30 @@ type Runbook struct {
 	Name  string `json:"name"` // without .md
 	Title string `json:"title"`
 	Text  string `json:"text"` // Markdown, without the title
+}
+
+// RunbookChangelog is a changelog on the Runbooks page. Source is the web
+// address of its folder, ending in "/", for "Edit on GitHub" and the relative
+// links in it. It's empty for the dashboard's own, and without RUNBOOKS_URL.
+type RunbookChangelog struct {
+	Runbook
+	Source string `json:"source"`
+}
+
+// changelogFolder gives the web address of the folder of a changelog at (a path
+// relative to the runbooks' folder, such as "../CHANGELOG.md"), from source, the
+// runbooks' folder's. It's empty without source.
+func changelogFolder(source, at string) string {
+	if source == "" {
+		return ""
+	}
+	source = strings.TrimSuffix(source, "/") + "/"
+	up := path.Dir(at) // such as "../.." or "."
+	base, err := url.Parse(source)
+	if up == "." || err != nil {
+		return source
+	}
+	return base.ResolveReference(&url.URL{Path: up + "/"}).String()
 }
 
 // readRunbooks reads the folder each time, so an update to a mounted ConfigMap
@@ -96,9 +125,13 @@ func (s *Server) runbookList(w http.ResponseWriter, _ *http.Request) {
 	fetched := s.fetched
 	s.mu.Unlock()
 	var books []Runbook
+	labAt := changesName + ".md" // in the runbooks' folder
 	switch {
-	case fetched != nil:
-		books = parseRunbooks(fetched)
+	case fetched.Files != nil:
+		books = parseRunbooks(fetched.Files)
+		if at, ok := fetched.At[labAt]; ok {
+			labAt = at
+		}
 	case s.runbooks != "":
 		var err error
 		if books, err = readRunbooks(s.runbooks); err != nil {
@@ -112,22 +145,22 @@ func (s *Server) runbookList(w http.ResponseWriter, _ *http.Request) {
 	}
 	intro, books := take(books, introName)
 	lab, books := take(books, changesName)
-	changes := []Runbook{}
+	changes := []RunbookChangelog{}
 	if lab != nil {
 		lab.Title = "Changes to the lab"
-		changes = append(changes, *lab)
+		changes = append(changes, RunbookChangelog{*lab, changelogFolder(s.runbookSource, labAt)})
 	}
 	if s.changelog != "" {
-		changes = append(changes, Runbook{"dashboard-changes", "Changes to this dashboard", s.changelog})
+		changes = append(changes, RunbookChangelog{Runbook{"dashboard-changes", "Changes to this dashboard", s.changelog}, ""})
 	}
 	s.mu.Lock()
 	repos := slices.Clone(s.repos)
 	s.mu.Unlock()
 	reply(w, http.StatusOK, struct {
-		Source  string    `json:"source"`
-		Intro   *Runbook  `json:"intro"` // null without a README
-		Books   []Runbook `json:"books"`
-		Changes []Runbook `json:"changes"`
-		Repos   []Repo    `json:"repos"` // their open issues
+		Source  string             `json:"source"`
+		Intro   *Runbook           `json:"intro"` // null without a README
+		Books   []Runbook          `json:"books"`
+		Changes []RunbookChangelog `json:"changes"`
+		Repos   []Repo             `json:"repos"` // their open issues
 	}{s.runbookSource, intro, books, changes, repos})
 }
