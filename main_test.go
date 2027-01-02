@@ -315,18 +315,21 @@ func TestPollLoopReadsEarlyWhenWoken(t *testing.T) {
 // what it was asked for.
 type fakeSource struct {
 	*httptest.Server
-	trim string // cut from the front of each path it notes
+	t    *testing.T // the test outside the bubble, which a held request fails
+	trim string     // cut from the front of each path it notes
 
 	mu      sync.Mutex
 	answers map[string]sourceAnswer
 	asked   []string
 	queries []url.Values // each request's query, in the order of asked
 	// held gets a path when a request for it arrives that is held open until
-	// it's cut short. It's made outside the bubble, as the server is.
+	// it's cut short, or until giveUp is closed, which fails the test. It's
+	// made outside the bubble, as the server is.
 	held chan string
 	// giveUp is closed heldWait after the server starts, in real time, by a
 	// timer made outside the bubble: the bubble's clock stands still while a
-	// test waits for a held request.
+	// test waits for a held request, or while a request is held open. When
+	// it's closed, a held request that hasn't been cut short is let go.
 	giveUp chan struct{}
 
 	// Used only by the test's own goroutine, in the bubble.
@@ -337,7 +340,7 @@ type fakeSource struct {
 type sourceAnswer struct {
 	status int
 	body   string
-	hold   bool // hold the request open until it's cut short
+	hold   bool // hold the request open until it's cut short, or giveUp is closed
 }
 
 func ok(body string) sourceAnswer { return sourceAnswer{status: http.StatusOK, body: body} }
@@ -359,7 +362,7 @@ func (v sourceVisit) String() string { return fmt.Sprintf("%v %s", v.at, strings
 // only takes https.
 func startFakeSource(t *testing.T, https bool, trim string) *fakeSource {
 	t.Helper()
-	f := &fakeSource{trim: trim, answers: map[string]sourceAnswer{}, held: make(chan string, 16), giveUp: make(chan struct{})}
+	f := &fakeSource{t: t, trim: trim, answers: map[string]sourceAnswer{}, held: make(chan string, 16), giveUp: make(chan struct{})}
 	giveUp := time.AfterFunc(heldWait, func() { close(f.giveUp) })
 	t.Cleanup(func() { giveUp.Stop() })
 	f.Server = httptest.NewUnstartedServer(http.HandlerFunc(f.serve))
@@ -389,7 +392,14 @@ func (f *fakeSource) serve(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "no answer set for "+path, http.StatusNotFound)
 	case a.hold:
 		f.held <- path
-		<-r.Context().Done()
+		select {
+		case <-r.Context().Done():
+		case <-f.giveUp:
+			// Errorf, not Fatalf: this isn't the test's own goroutine.
+			if r.Context().Err() == nil {
+				f.t.Errorf("the read of %s wasn't cut short within %v of real time", path, heldWait)
+			}
+		}
 	default:
 		w.WriteHeader(a.status)
 		_, _ = io.WriteString(w, a.body)
@@ -397,8 +407,9 @@ func (f *fakeSource) serve(w http.ResponseWriter, r *http.Request) {
 }
 
 // heldWait is how long a test waits, in real time from when its fake source
-// starts, for requests to be held open: long enough for a busy machine, and
-// short enough that a request that never comes fails the test, in place of
+// starts, for requests to be held open and then cut short: long enough for a
+// busy machine, and short enough that a request that never comes, or a held
+// one that's never cut short and so is let go, fails the test, in place of
 // hanging it until Go's own timeout.
 const heldWait = 20 * time.Second
 
