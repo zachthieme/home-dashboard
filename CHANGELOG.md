@@ -2,6 +2,10 @@
 
 ### Collected changes — January 2, 2027
 
+**New features:**
+- [user] An updates icon beside the bell shows how many apps have a newer version, with a list of what's running and what's newer, from `updates_ready` and `updates_running` in the metrics and GitHub's latest releases (#24).
+- [ops] `UPDATES=true` turns the updates icon on, and `UPDATES_RELEASES` says which GitHub repo each app in `updates_running` is released from. Both are in docs/settings.md (#24).
+
 **Bug fixes:**
 - [user] On the Runbooks page, "Edit on GitHub" and the relative links in the lab's changelog go from where that changelog is: the top of the repo, or the runbooks folder. "Edit on GitHub" used to go to the top even for one in the folder, and links in the top one went to the folder (#19).
 - [user] Under "Open issues", the areas' colour bars line up in a row where some names take two lines, and rows of areas are 12 pixels apart instead of 3 (#20).
@@ -13,6 +17,12 @@
 - [internal] The polling tests check that the cluster's 5-minute and 30-second waits count from the end of a read, using a read slowed by 10 seconds, and that the tray's name is what NetBox is asked for. A shutdown test whose request never comes fails after 20 seconds, naming the source it waited for, instead of hanging until Go's 10-minute limit (#18).
 - [internal] The Setup page's tests now notice the wrong Pi being sent, text that's there but hidden, a chosen Pi that joins the cluster on a refresh, the install part showing during a check, another Pi's drives being offered, the password or typed name not being cleared after a start, and an error from "Stop waiting" not showing (#22).
 - [internal] The Markdown tests check that HTML stays text in inline code, before and inside bold, emphasis and links, and in the whole made-up runbook, and cover bare addresses before a comma, bare `http://` addresses, formatting inside bold, double-backtick code and a bulleted list followed by a numbered one (#23).
+- [internal] The Pi card tests check that a card's details are headed with the node's full name when the card shows a shorter one, and that a machine outside the cluster keeps the start it shares with the nodes (#26).
+- [internal] The Setup page's tests now send the middle one of three Pis, images and drives, so sending the first or the last in place of the chosen one fails them. They also check that the error, the stages, the title and hint, the drives hint, the "Type … to confirm" label, the last job's Pi and the count of Pis in the cluster can be seen; that a failed check says what's next; that picking another Pi clears the error; that Stop waiting's password goes once it worked; and that a name with a space inside it isn't accepted (#28).
+- [internal] The page tests now check the last unchecked parts of the runbooks' Markdown (two bold parts, code blocks' blank lines and spaces, formatting in header cells, and HTML staying text in a few more places), and that a runbook's links to javascript:, data: and ftp: addresses show as text (#29).
+
+**Documentation:**
+- [internal] The contributing guide lists all ten changelog groups in vetinari's order, adding Architecture, Testing and Code quality, and says Testing is for changes only to tests or how they're run (#27).
 
 ### Collected changes — January 1, 2027
 
