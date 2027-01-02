@@ -20,7 +20,9 @@ function answer({ boards = [], job, images = IMAGES, self, ...more } = {}) {
 test.describe('which Pis it offers', () => {
   test('with no free Pi, it says none is ready, and shows no form', async ({ page, dash }) => {
     await dash.open('setup.html', { 'api/setup': answer({ boards: [pi('example-worker-one', '02:00:00:00:00:01', { inCluster: true })] }) });
+    await expect(page.locator('#pis-ready')).toBeVisible();
     await expect(page.locator('#pis-ready')).toHaveText('None ready to install');
+    await expect(page.locator('#none')).toBeVisible();
     await expect(page.locator('#none')).toContainText('No Pis are waiting');
     await expect(page.locator('#form')).toBeHidden();
   });
@@ -50,6 +52,7 @@ test.describe('which Pis it offers', () => {
       boards: [pi('example-board-one', '02:00:00:00:00:01'), pi('example-worker-one', '02:00:00:00:00:02', { inCluster: true }), pi('example-installer', '02:00:00:00:00:09')],
     }) });
     await expect(page.locator('#ready button')).toHaveText([/example-board-one/]);
+    await expect(page.locator('#pis-ready')).toBeVisible();
     await expect(page.locator('#pis-ready')).toHaveText('1 ready to install');
   });
 
@@ -93,7 +96,9 @@ test.describe('while it waits for a Pi, or writes to it', () => {
   test('during a check that is running, it says nothing is being written', async ({ page, dash }) => {
     const checking = job('check', 'running', ['Waiting for the Pi to start from the network', 'Started the installer']);
     await dash.open('setup.html', { 'api/setup': answer({ boards: [BOARD], job: checking }) });
+    await expect(page.locator('#now-title')).toBeVisible();
     await expect(page.locator('#now-title')).toHaveText('Checking example-board-one');
+    await expect(page.locator('#now-hint')).toBeVisible();
     await expect(page.locator('#now-hint')).toHaveText('Nothing is being written.');
   });
 });
@@ -102,6 +107,7 @@ test.describe('after a check or an install', () => {
   test("a finished install says so, and the next step is in Omni while the Pi isn't in the cluster", async ({ page, dash }) => {
     const done = job('install', 'done', ['Waiting for the Pi to start from the network', 'Erasing /dev/nvme0n1', 'Talos is on it']);
     await dash.open('setup.html', { 'api/setup': answer({ boards: [BOARD], job: done }) });
+    await expect(page.locator('#last-state')).toBeVisible();
     await expect(page.locator('#last-state')).toContainText('Finished');
     await expect(page.locator('#next')).toBeVisible();
     await expect(page.locator('#next')).toContainText('Talos is on example-board-one. Next, label it in Omni');
@@ -110,6 +116,7 @@ test.describe('after a check or an install', () => {
   test('a finished install has no next step once the Pi is in the cluster', async ({ page, dash }) => {
     const done = job('install', 'done', ['Waiting for the Pi to start from the network', 'Erasing /dev/nvme0n1', 'Talos is on it']);
     await dash.open('setup.html', { 'api/setup': answer({ boards: [{ ...BOARD, inCluster: true }], job: done }) });
+    await expect(page.locator('#last-state')).toBeVisible();
     await expect(page.locator('#last-state')).toContainText('Finished');
     await expect(page.locator('#next')).toBeHidden();
   });
@@ -117,6 +124,7 @@ test.describe('after a check or an install', () => {
   for (const [mode, state, shown] of [['check', 'done', 'Finished'], ['install', 'stopped', 'Stopped'], ['check', 'stopped', 'Stopped']]) {
     test(`a ${mode} that's ${state} says ${shown}, and has no next step`, async ({ page, dash }) => {
       await dash.open('setup.html', { 'api/setup': answer({ boards: [BOARD], job: job(mode, state, ['Waiting for the Pi to start from the network', 'The last line']) }) });
+      await expect(page.locator('#last-state')).toBeVisible();
       await expect(page.locator('#last-state')).toContainText(shown);
       await expect(page.locator('#next')).toBeHidden();
     });
@@ -126,7 +134,9 @@ test.describe('after a check or an install', () => {
     test(`one that's ${state} says ${shown}, and its last log line is what's next`, async ({ page, dash }) => {
       const lines = ['Waiting for the Pi to start from the network', 'It has several drives, so pick one'];
       await dash.open('setup.html', { 'api/setup': answer({ boards: [BOARD], job: job('install', state, lines) }) });
+      await expect(page.locator('#last-state')).toBeVisible();
       await expect(page.locator('#last-state')).toContainText(shown);
+      await expect(page.locator('#next')).toBeVisible();
       await expect(page.locator('#next')).toHaveText('example-board-one: It has several drives, so pick one');
     });
   }
@@ -144,17 +154,20 @@ test.describe("when something isn't answering", () => {
     const given = answer({ boards: [BOARD] });
     given.installer = { configured: true, ok: false };
     await dash.open('setup.html', { 'api/setup': given });
+    await expect(page.locator('#notice')).toBeVisible();
     await expect(page.locator('#notice')).toHaveText('The installer isn’t answering, so nothing can be installed right now.');
     await expect(page.locator('#install')).toBeHidden();
   });
 
   test('without NetBox, it says the list of Pis may be missing or old', async ({ page, dash }) => {
     await dash.open('setup.html', { 'api/setup': answer({ boards: [], boardsOk: false }) });
+    await expect(page.locator('#notice')).toBeVisible();
     await expect(page.locator('#notice')).toHaveText('NetBox isn’t answering, so the list of Pis may be missing or old.');
   });
 
   test("without the dashboard, it says what's shown may be old", async ({ page, dash }) => {
     await dash.open('setup.html', { 'api/setup': null });
+    await expect(page.locator('#notice')).toBeVisible();
     await expect(page.locator('#notice')).toHaveText('The dashboard isn’t answering. What’s shown may be old.');
   });
 });
