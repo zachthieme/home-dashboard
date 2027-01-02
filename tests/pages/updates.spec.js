@@ -50,6 +50,15 @@ test.describe('with updates', () => {
     expect(await background(button(page).locator('.count'))).not.toBe('rgb(224, 83, 62)'); // critical
   });
 
+  test('sits between the bell and the link menus', async ({ page, dash }) => {
+    const links = [{ name: 'Tools', links: [{ name: 'Example tool', url: 'https://tool.example.com/' }] }];
+    await open(page, dash, updates({ ready: three }), { alerts: firing, links });
+    await expect(page.locator('#links > .menu')).toHaveCount(3);
+    await expect(page.locator('#links > .menu').nth(0)).toHaveClass(/\balerts\b/);
+    await expect(page.locator('#links > .menu').nth(1)).toHaveId('updates');
+    await expect(page.locator('#links > .menu').nth(2).locator('> button')).toHaveText('Tools');
+  });
+
   test('says one update in the singular', async ({ page, dash }) => {
     await open(page, dash, updates({ ready: three.slice(0, 1) }));
     await expect(button(page)).toHaveAccessibleName('1 update ready');
@@ -81,6 +90,13 @@ test.describe('with updates', () => {
     await expect(button(page)).toHaveAttribute('aria-expanded', 'false');
   });
 
+  test('shows HTML in an app’s name as text', async ({ page, dash }) => {
+    await open(page, dash, updates({ ready: [{ app: '<i>Nightly</i>', current: '1.0', latest: '1.1' }], unchecked: ['<i>Omni</i>'] }));
+    await button(page).click();
+    await expect(list(page).locator('li')).toHaveText(['<i>Nightly</i>1.0 → 1.1', '<i>Omni</i> couldn’t be checked']);
+    await expect(list(page).locator('i')).toHaveCount(0);
+  });
+
   test('opening it closes the bell’s list, and the bell’s closes it', async ({ page, dash }) => {
     await open(page, dash, updates({ ready: three }), { alerts: firing });
     const bell = page.locator('.menu.alerts > button'), bellList = page.locator('.menu.alerts .panel');
@@ -92,6 +108,20 @@ test.describe('with updates', () => {
     await bell.click();
     await expect(bellList).toBeVisible();
     await expect(list(page)).toBeHidden();
+  });
+
+  test('closes its list when it goes away, so it’s closed when it comes back', async ({ page, dash }) => {
+    await open(page, dash, updates({ ready: three }));
+    await button(page).click();
+    await expect(list(page)).toBeVisible();
+    dash.answer('api/header', { ...HEADER, updates: nothing });
+    await refresh(page);
+    await expect(icon(page)).toBeHidden();
+    dash.answer('api/header', { ...HEADER, updates: updates({ ready: three }) });
+    await refresh(page);
+    await expect(icon(page)).toBeVisible();
+    await expect(list(page)).toBeHidden();
+    await expect(button(page)).toHaveAttribute('aria-expanded', 'false');
   });
 
   test('keeps its number when the dashboard server stops answering, and its list says so', async ({ page, dash }) => {
@@ -121,7 +151,8 @@ test.describe('when something can’t be checked', () => {
   });
 
   test('when the metrics can’t be read, says when they last were', async ({ page, dash }) => {
-    await open(page, dash, updates({ metricsOk: false, metricsRead: ago(600), checked: ago(600) }));
+    // The check last worked earlier than that: the note gives when they were read.
+    await open(page, dash, updates({ metricsOk: false, metricsRead: ago(600), checked: ago(7200) }));
     await expect(button(page).locator('.count')).toHaveText('?');
     await button(page).click();
     await expect(list(page).locator('p')).toHaveText(['The metrics can’t be read. They were last read at 1:20 PM.']);
