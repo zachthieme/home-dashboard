@@ -20,7 +20,9 @@ function answer({ boards = [], job, images = IMAGES, self, ...more } = {}) {
 test.describe('which Pis it offers', () => {
   test('with no free Pi, it says none is ready, and shows no form', async ({ page, dash }) => {
     await dash.open('setup.html', { 'api/setup': answer({ boards: [pi('example-worker-one', '02:00:00:00:00:01', { inCluster: true })] }) });
+    await expect(page.locator('#pis-ready')).toBeVisible();
     await expect(page.locator('#pis-ready')).toHaveText('None ready to install');
+    await expect(page.locator('#none')).toBeVisible();
     await expect(page.locator('#none')).toContainText('No Pis are waiting');
     await expect(page.locator('#form')).toBeHidden();
   });
@@ -50,6 +52,7 @@ test.describe('which Pis it offers', () => {
       boards: [pi('example-board-one', '02:00:00:00:00:01'), pi('example-worker-one', '02:00:00:00:00:02', { inCluster: true }), pi('example-installer', '02:00:00:00:00:09')],
     }) });
     await expect(page.locator('#ready button')).toHaveText([/example-board-one/]);
+    await expect(page.locator('#pis-ready')).toBeVisible();
     await expect(page.locator('#pis-ready')).toHaveText('1 ready to install');
   });
 
@@ -90,11 +93,14 @@ test.describe('while it waits for a Pi, or writes to it', () => {
     await expect(page.locator('#install')).toBeHidden();
   });
 
-  test('during a check that is running, it says nothing is being written', async ({ page, dash }) => {
+  test('during a check that is running, it says nothing is being written, and hides the install part', async ({ page, dash }) => {
     const checking = job('check', 'running', ['Waiting for the Pi to start from the network', 'Started the installer']);
     await dash.open('setup.html', { 'api/setup': answer({ boards: [BOARD], job: checking }) });
+    await expect(page.locator('#now-title')).toBeVisible();
     await expect(page.locator('#now-title')).toHaveText('Checking example-board-one');
+    await expect(page.locator('#now-hint')).toBeVisible();
     await expect(page.locator('#now-hint')).toHaveText('Nothing is being written.');
+    await expect(page.locator('#install')).toBeHidden();
   });
 });
 
@@ -102,6 +108,7 @@ test.describe('after a check or an install', () => {
   test("a finished install says so, and the next step is in Omni while the Pi isn't in the cluster", async ({ page, dash }) => {
     const done = job('install', 'done', ['Waiting for the Pi to start from the network', 'Erasing /dev/nvme0n1', 'Talos is on it']);
     await dash.open('setup.html', { 'api/setup': answer({ boards: [BOARD], job: done }) });
+    await expect(page.locator('#last-state')).toBeVisible();
     await expect(page.locator('#last-state')).toContainText('Finished');
     await expect(page.locator('#next')).toBeVisible();
     await expect(page.locator('#next')).toContainText('Talos is on example-board-one. Next, label it in Omni');
@@ -110,6 +117,7 @@ test.describe('after a check or an install', () => {
   test('a finished install has no next step once the Pi is in the cluster', async ({ page, dash }) => {
     const done = job('install', 'done', ['Waiting for the Pi to start from the network', 'Erasing /dev/nvme0n1', 'Talos is on it']);
     await dash.open('setup.html', { 'api/setup': answer({ boards: [{ ...BOARD, inCluster: true }], job: done }) });
+    await expect(page.locator('#last-state')).toBeVisible();
     await expect(page.locator('#last-state')).toContainText('Finished');
     await expect(page.locator('#next')).toBeHidden();
   });
@@ -117,6 +125,7 @@ test.describe('after a check or an install', () => {
   for (const [mode, state, shown] of [['check', 'done', 'Finished'], ['install', 'stopped', 'Stopped'], ['check', 'stopped', 'Stopped']]) {
     test(`a ${mode} that's ${state} says ${shown}, and has no next step`, async ({ page, dash }) => {
       await dash.open('setup.html', { 'api/setup': answer({ boards: [BOARD], job: job(mode, state, ['Waiting for the Pi to start from the network', 'The last line']) }) });
+      await expect(page.locator('#last-state')).toBeVisible();
       await expect(page.locator('#last-state')).toContainText(shown);
       await expect(page.locator('#next')).toBeHidden();
     });
@@ -126,7 +135,9 @@ test.describe('after a check or an install', () => {
     test(`one that's ${state} says ${shown}, and its last log line is what's next`, async ({ page, dash }) => {
       const lines = ['Waiting for the Pi to start from the network', 'It has several drives, so pick one'];
       await dash.open('setup.html', { 'api/setup': answer({ boards: [BOARD], job: job('install', state, lines) }) });
+      await expect(page.locator('#last-state')).toBeVisible();
       await expect(page.locator('#last-state')).toContainText(shown);
+      await expect(page.locator('#next')).toBeVisible();
       await expect(page.locator('#next')).toHaveText('example-board-one: It has several drives, so pick one');
     });
   }
@@ -144,18 +155,54 @@ test.describe("when something isn't answering", () => {
     const given = answer({ boards: [BOARD] });
     given.installer = { configured: true, ok: false };
     await dash.open('setup.html', { 'api/setup': given });
+    await expect(page.locator('#notice')).toBeVisible();
     await expect(page.locator('#notice')).toHaveText('The installer isn’t answering, so nothing can be installed right now.');
     await expect(page.locator('#install')).toBeHidden();
   });
 
   test('without NetBox, it says the list of Pis may be missing or old', async ({ page, dash }) => {
     await dash.open('setup.html', { 'api/setup': answer({ boards: [], boardsOk: false }) });
+    await expect(page.locator('#notice')).toBeVisible();
     await expect(page.locator('#notice')).toHaveText('NetBox isn’t answering, so the list of Pis may be missing or old.');
   });
 
   test("without the dashboard, it says what's shown may be old", async ({ page, dash }) => {
     await dash.open('setup.html', { 'api/setup': null });
+    await expect(page.locator('#notice')).toBeVisible();
     await expect(page.locator('#notice')).toHaveText('The dashboard isn’t answering. What’s shown may be old.');
+  });
+});
+
+test.describe('when it refreshes', () => {
+  // Refreshes now, not in 15 seconds, with this answer: the page refreshes whenever it's shown again.
+  async function refresh(page, dash, given) {
+    dash.answer('api/setup', given);
+    await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+  }
+  const joined = (boards, name) => boards.map(b => b.name === name ? { ...b, inCluster: true } : b);
+
+  test('a chosen Pi that has joined the cluster is no longer offered, and with several left, none is chosen', async ({ page, dash }) => {
+    const three = [pi('example-board-one', '02:00:00:00:00:01'), pi('example-board-two', '02:00:00:00:00:02'), pi('example-board-three', '02:00:00:00:00:03')];
+    await dash.open('setup.html', { 'api/setup': answer({ boards: three }) });
+    await page.getByRole('button', { name: /example-board-two/ }).click();
+    await page.locator('#confirm').fill('example-board-two');
+    await expect(page.getByRole('button', { name: 'Erase and install' })).toBeEnabled();
+    await refresh(page, dash, answer({ boards: joined(three, 'example-board-two') }));
+    await expect(page.locator('#ready button')).toHaveText([/example-board-one/, /example-board-three/]);
+    await expect(page.locator('#form')).toBeHidden();
+  });
+
+  test('a chosen Pi that has joined the cluster is no longer offered, and with one left, that one is chosen', async ({ page, dash }) => {
+    const two = [pi('example-board-one', '02:00:00:00:00:01'), pi('example-board-two', '02:00:00:00:00:02')];
+    await dash.open('setup.html', { 'api/setup': answer({ boards: two }) });
+    await page.getByRole('button', { name: /example-board-two/ }).click();
+    await page.locator('#confirm').fill('example-board-two');
+    await expect(page.getByRole('button', { name: 'Erase and install' })).toBeEnabled();
+    await refresh(page, dash, answer({ boards: joined(two, 'example-board-two') }));
+    await expect(page.locator('#ready button')).toHaveText([/example-board-one/]);
+    await expect(page.getByRole('button', { name: /example-board-one/ })).toHaveAttribute('aria-pressed', 'true');
+    await expect(page.locator('#confirm-label')).toContainText('Type example-board-one to confirm');
+    await expect(page.getByRole('button', { name: 'Erase and install' })).toBeDisabled();
   });
 });
 
@@ -183,14 +230,43 @@ test.describe('its buttons', () => {
     await expect(erase(page)).toBeDisabled();
   });
 
-  // Two images, and the drives a check of example-board-one found, so that what it sends is what was chosen, not the first of each.
+  // The last job was a check of the first Pi, so sending the first Pi, or the last job's, in place of the chosen one is noticed.
+  const lastOnFirst = answer({
+    boards: TWO,
+    job: job('check', 'done', ['Waiting for the Pi to start from the network', 'Found 2 drives'], { disks: '/dev/nvme0n1 NVMe drive; /dev/sda USB stick' }),
+  });
+
+  test("the drives found in one Pi aren't offered for another", async ({ page, dash }) => {
+    await dash.open('setup.html', { 'api/setup': lastOnFirst });
+    await page.getByRole('button', { name: /example-board-two/ }).click();
+    await expect(page.locator('#disk option')).toHaveText(['The only drive in it']);
+  });
+
+  test('Erase and install sends the chosen Pi, not the first one or the last job\'s', async ({ page, dash }) => {
+    await dash.open('setup.html', { 'api/setup': lastOnFirst, 'api/setup/start': {} });
+    await page.getByRole('button', { name: /example-board-two/ }).click();
+    await page.locator('#password').fill('a password');
+    await page.locator('#confirm').fill('example-board-two');
+    await erase(page).click();
+    await expect.poll(() => started(dash)).toEqual([{ name: 'example-board-two', mode: 'install', image: 'pi5.raw', disk: 'auto', password: 'a password' }]);
+  });
+
+  test('Only check it sends the chosen Pi, not the first one or the last job\'s', async ({ page, dash }) => {
+    await dash.open('setup.html', { 'api/setup': lastOnFirst, 'api/setup/start': {} });
+    await page.getByRole('button', { name: /example-board-two/ }).click();
+    await page.locator('#password').fill('a password');
+    await check(page).click();
+    await expect.poll(() => started(dash)).toEqual([{ name: 'example-board-two', mode: 'check', image: 'pi5.raw', disk: 'auto', password: 'a password' }]);
+  });
+
+  // Two images, and the drives a check of example-board-two found, so that what it sends is what was chosen, not the first of each.
   const choices = answer({
     boards: TWO,
     images: { ...IMAGES, 'pi5-next.raw': { model: 'Raspberry Pi 5', talos: 'v1.13.0' } },
-    job: job('check', 'done', ['Waiting for the Pi to start from the network', 'Found 2 drives'], { disks: '/dev/nvme0n1 NVMe drive; /dev/sda USB stick' }),
+    job: job('check', 'done', ['Waiting for the Pi to start from the network', 'Found 2 drives'], { name: TWO[1].name, mac: TWO[1].mac, disks: '/dev/nvme0n1 NVMe drive; /dev/sda USB stick' }),
   });
   async function choose(page) {
-    await page.getByRole('button', { name: /example-board-one/ }).click();
+    await page.getByRole('button', { name: /example-board-two/ }).click();
     await page.locator('#image').selectOption('pi5-next.raw');
     await page.locator('#disk').selectOption('/dev/sda');
     await page.locator('#password').fill('a password');
@@ -199,16 +275,19 @@ test.describe('its buttons', () => {
   test('Erase and install sends the chosen Pi, image, drive and password, to install', async ({ page, dash }) => {
     await dash.open('setup.html', { 'api/setup': choices, 'api/setup/start': {} });
     await choose(page);
-    await page.locator('#confirm').fill('example-board-one');
+    await page.locator('#confirm').fill('example-board-two');
     await erase(page).click();
-    await expect.poll(() => started(dash)).toEqual([{ name: 'example-board-one', mode: 'install', image: 'pi5-next.raw', disk: '/dev/sda', password: 'a password' }]);
+    await expect.poll(() => started(dash)).toEqual([{ name: 'example-board-two', mode: 'install', image: 'pi5-next.raw', disk: '/dev/sda', password: 'a password' }]);
+    // Once it has started, neither the password nor the typed name is kept.
+    await expect(page.locator('#password')).toHaveValue('');
+    await expect(page.locator('#confirm')).toHaveValue('');
   });
 
   test('Only check it sends the chosen Pi, image, drive and password, to check', async ({ page, dash }) => {
     await dash.open('setup.html', { 'api/setup': choices, 'api/setup/start': {} });
     await choose(page);
     await check(page).click();
-    await expect.poll(() => started(dash)).toEqual([{ name: 'example-board-one', mode: 'check', image: 'pi5-next.raw', disk: '/dev/sda', password: 'a password' }]);
+    await expect.poll(() => started(dash)).toEqual([{ name: 'example-board-two', mode: 'check', image: 'pi5-next.raw', disk: '/dev/sda', password: 'a password' }]);
   });
 
   test('with no password, neither button sends anything', async ({ page, dash }) => {
@@ -223,6 +302,15 @@ test.describe('its buttons', () => {
     await expect.poll(() => started(dash)).toEqual([{ name: 'example-board-one', mode: 'check', image: 'pi5.raw', disk: 'auto', password: 'a password' }]);
   });
 
+  test("if Stop waiting's answer is an error, its text shows by that button", async ({ page, dash }) => {
+    await dash.open('setup.html', { 'api/setup': answer({ boards: [BOARD], job: job('install', 'waiting', ['Waiting for the Pi to start from the network']) }),
+      'api/setup/stop': () => ({ status: 403, json: { error: 'That isn’t the installer’s password.' } }) });
+    await page.locator('#halt-password').fill('a wrong password');
+    await page.getByRole('button', { name: 'Stop waiting' }).click();
+    await expect(page.locator('#halt .error')).toBeVisible();
+    await expect(page.locator('#halt .error')).toHaveText('That isn’t the installer’s password.');
+  });
+
   test('Stop waiting sends the password to api/setup/stop', async ({ page, dash }) => {
     await dash.open('setup.html', { 'api/setup': answer({ boards: [BOARD], job: job('install', 'waiting', ['Waiting for the Pi to start from the network']) }), 'api/setup/stop': {} });
     await page.locator('#halt-password').fill('a password');
@@ -230,11 +318,14 @@ test.describe('its buttons', () => {
     await expect.poll(() => dash.sent).toEqual([{ path: 'api/setup/stop', body: { password: 'a password' } }]);
   });
 
-  test('if the answer is an error, its text shows by the form', async ({ page, dash }) => {
+  test('if the answer is an error, its text shows by the form, and only the password is kept', async ({ page, dash }) => {
     await dash.open('setup.html', { 'api/setup': answer({ boards: [BOARD] }), 'api/setup/start': () => ({ status: 403, json: { error: 'That isn’t the installer’s password.' } }) });
     await page.locator('#password').fill('a wrong password');
+    await page.locator('#confirm').fill('example-board-one');
     await check(page).click();
     await expect(page.locator('#error')).toHaveText('That isn’t the installer’s password.');
     await expect(page.locator('#form')).toBeVisible();
+    await expect(page.locator('#confirm')).toHaveValue('');
+    await expect(page.locator('#password')).toHaveValue('a wrong password');
   });
 });
