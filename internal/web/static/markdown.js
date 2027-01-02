@@ -3,7 +3,7 @@
 function markdown(text, link) {
   const make = (tag, ...kids) => { const e = document.createElement(tag); e.append(...kids); return e; };
   const slug = s => s.toLowerCase().replace(/[^\p{L}\p{N} _-]/gu, '').trim().replace(/ /g, '-');
-  const INLINE = /(`+)(.+?)\1|\*\*(.+?)\*\*|\[((?:`[^`]*`|[^\]])+)\]\(([^)\s]+)\)|\*([^*\s](?:[^*]*[^*\s])?)\*|<(https?:[^>\s]+)>|(https?:\/\/[^\s<>)]*[^\s<>).,;:])/;
+  const INLINE = /(`+)(.+?)\1|\*\*(.+?)\*\*|\[((?:`[^`]*`|[^\]])+)\]\(((?:\([^()\s]*\)|[^)\s])+)\)|\*([^*\s](?:[^*]*[^*\s])?)\*|<(https?:[^>\s]+)>|(https?:\/\/[^\s<>)]*[^\s<>).,;:])/;
 
   function anchor(href, ...kids) {
     const to = link(href);

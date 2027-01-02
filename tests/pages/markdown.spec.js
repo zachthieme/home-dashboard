@@ -34,6 +34,38 @@ test.describe('links', () => {
     expect(await html(box)).toBe('<p>It lives at <a href="go/https://example.com/runbooks/disks">https://example.com/runbooks/disks</a>. Open it.</p>');
   });
 
+  test('a bare address becomes a link, without the comma after it', async ({ page, dash }) => {
+    const box = await draw(page, dash, 'Try https://example.com/runbooks/fans, then ask.');
+    expect(await html(box)).toBe('<p>Try <a href="go/https://example.com/runbooks/fans">https://example.com/runbooks/fans</a>, then ask.</p>');
+  });
+
+  test('a bare http:// address becomes a link', async ({ page, dash }) => {
+    const box = await draw(page, dash, 'The switch is at http://switch.example.com/ports today.');
+    expect(await html(box)).toBe('<p>The switch is at <a href="go/http://switch.example.com/ports">http://switch.example.com/ports</a> today.</p>');
+  });
+
+  test("a pair of parentheses in a named link's address belongs to it", async ({ page, dash }) => {
+    const box = await draw(page, dash, 'Read [the page](https://example.com/a_(b)).');
+    expect(await html(box)).toBe('<p>Read <a href="go/https://example.com/a_(b)">the page</a>.</p>');
+  });
+
+  test("a later ) closes a ( in a named link's address", async ({ page, dash }) => {
+    const box = await draw(page, dash, 'See ([x](a(b)) first.');
+    expect(await html(box)).toBe('<p>See (<a href="go/a(b)">x</a> first.</p>');
+  });
+
+  test('a named link inside parentheses ends at the first )', async ({ page, dash }) => {
+    const box = await draw(page, dash, 'See ([x](a.md)) first.');
+    expect(await html(box)).toBe('<p>See (<a href="go/a.md">x</a>) first.</p>');
+  });
+
+  test("a ( that nothing closes stays in a named link's address", async ({ page, dash }) => {
+    const end = await draw(page, dash, 'See [x](a(b)');
+    expect(await html(end)).toBe('<p>See <a href="go/a(b">x</a></p>');
+    const space = await draw(page, dash, 'See [x](a(b) first.');
+    expect(await html(space)).toBe('<p>See <a href="go/a(b">x</a> first.</p>');
+  });
+
   test("a link that link refuses shows as text", async ({ page, dash }) => {
     const box = await draw(page, dash, 'Not [this one](ftp://files.example.com/x), <https://no.example.com/> or https://nope.example.com/x.',
       ['ftp://files.example.com/x', 'https://no.example.com/', 'https://nope.example.com/x']);
@@ -50,6 +82,21 @@ test.describe('inline', () => {
   test("code inside a link's name", async ({ page, dash }) => {
     const box = await draw(page, dash, 'Read [the `disks` runbook](disks.md).');
     expect(await html(box)).toBe('<p>Read <a href="go/disks.md">the <code>disks</code> runbook</a>.</p>');
+  });
+
+  test('code inside bold', async ({ page, dash }) => {
+    const box = await draw(page, dash, 'Then **run `talosctl health` again** and wait.');
+    expect(await html(box)).toBe('<p>Then <strong>run <code>talosctl health</code> again</strong> and wait.</p>');
+  });
+
+  test('emphasis inside bold, with text after it', async ({ page, dash }) => {
+    const box = await draw(page, dash, 'Then **check *both* cables** at the back.');
+    expect(await html(box)).toBe('<p>Then <strong>check <em>both</em> cables</strong> at the back.</p>');
+  });
+
+  test('code in double backticks can hold a backtick', async ({ page, dash }) => {
+    const box = await draw(page, dash, 'Quote it as ``echo `hostname`x`` in the shell.');
+    expect(await html(box)).toBe('<p>Quote it as <code>echo `hostname`x</code> in the shell.</p>');
   });
 
   test('code keeps the Markdown characters inside it', async ({ page, dash }) => {
@@ -81,6 +128,11 @@ test.describe('lists', () => {
   test('numbered, keeping the first number', async ({ page, dash }) => {
     const box = await draw(page, dash, ['3. Drain the node.', '4) Take the drive out.', '5. Put the new one in.'].join('\n'));
     expect(await html(box)).toBe('<ol start="3"><li>Drain the node.</li><li>Take the drive out.</li><li>Put the new one in.</li></ol>');
+  });
+
+  test('a bulleted list directly followed by a numbered one makes two lists', async ({ page, dash }) => {
+    const box = await draw(page, dash, ['- The drive', '- The cable', '1. Drain the node.', '2. Swap them.'].join('\n'));
+    expect(await html(box)).toBe('<ul><li>The drive</li><li>The cable</li></ul><ol start="1"><li>Drain the node.</li><li>Swap them.</li></ol>');
   });
 
   test('nested', async ({ page, dash }) => {
@@ -163,6 +215,36 @@ test.describe('safety', () => {
     await expect(box.locator('.code code')).toHaveText(tags[0]);
     expect(await page.evaluate(() => window.ran)).toBeUndefined();
   });
+
+  test('HTML in inline code shows as text and never becomes an element', async ({ page, dash }) => {
+    const box = await draw(page, dash, `Run \`${tags[0]}\` and \`${tags[1]}\`.`);
+    await expect(box.locator('img, script')).toHaveCount(0);
+    await expect(box.locator('code')).toHaveText(tags);
+    expect(await page.evaluate(() => window.ran)).toBeUndefined();
+  });
+
+  test('HTML before bold, emphasis, inline code or a link shows as text and never becomes an element', async ({ page, dash }) => {
+    const box = await draw(page, dash, [
+      `${tags[0]} before **bold**.`, '',
+      `${tags[1]} before *emphasis*.`, '',
+      `${tags[0]} before \`code\`.`, '',
+      `${tags[1]} before [a link](a.md).`,
+    ].join('\n'));
+    await expect(box.locator('img, script')).toHaveCount(0);
+    await expect(box.locator('p')).toHaveText([
+      `${tags[0]} before bold.`, `${tags[1]} before emphasis.`, `${tags[0]} before code.`, `${tags[1]} before a link.`,
+    ]);
+    await expect(box.locator('p > :is(strong, em, code, a)')).toHaveText(['bold', 'emphasis', 'code', 'a link']);
+    expect(await page.evaluate(() => window.ran)).toBeUndefined();
+  });
+
+  test("HTML inside bold, emphasis or a link's name shows as text and never becomes an element", async ({ page, dash }) => {
+    const box = await draw(page, dash, `In **${tags[0]}**, *${tags[1]}* and [${tags[0]}](a.md).`);
+    await expect(box.locator('img, script')).toHaveCount(0);
+    await expect(box.locator('p > :is(strong, em, a)')).toHaveText([tags[0], tags[1], tags[0]]);
+    await expect(box.locator('a')).toHaveAttribute('href', 'go/a.md');
+    expect(await page.evaluate(() => window.ran)).toBeUndefined();
+  });
 });
 
 test('one whole runbook', async ({ page, dash }) => {
@@ -181,8 +263,10 @@ test('one whole runbook', async ({ page, dash }) => {
     'a clip at the back.',
     '   - Keep the *screws*.',
     '   - Don’t touch the board.',
-    '3. Put the new one in.', '',
+    '3. Put the new one in.',
+    '4. Note it with `echo \'<b>swapped</b>\' >> notes.html`.', '',
     '### If it won’t start', '',
+    'If the log says <span class="err">no disk</span>, **stop** and read the table.', '',
     '| What you see | What to do |', '|---|---|',
     '| `no disk` | Check the cable, then see [disks](disks.md) |',
     '| a \\| in the log | Nothing |', '',
@@ -197,8 +281,9 @@ test('one whole runbook', async ({ page, dash }) => {
     '<h3 data-at="steps">Steps</h3>',
     '<ol start="1"><li>Drain the node:<div class="code"><pre tabindex="0"><code>kubectl drain example-worker-one \\\n  --ignore-daemonsets</code></pre></div></li>',
     '<li>Take the drive out. It is held by two screws, and a clip at the back.<ul><li>Keep the <em>screws</em>.</li><li>Don’t touch the board.</li></ul></li>',
-    '<li>Put the new one in.</li></ol>',
+    '<li>Put the new one in.</li><li>Note it with <code>echo \'&lt;b&gt;swapped&lt;/b&gt;\' &gt;&gt; notes.html</code>.</li></ol>',
     '<h4 data-at="if-it-wont-start">If it won’t start</h4>',
+    '<p>If the log says &lt;span class="err"&gt;no disk&lt;/span&gt;, <strong>stop</strong> and read the table.</p>',
     '<div class="wide"><table><thead><tr><th>What you see</th><th>What to do</th></tr></thead><tbody>',
     '<tr><td><code>no disk</code></td><td>Check the cable, then see <a href="go/disks.md">disks</a></td></tr>',
     '<tr><td>a | in the log</td><td>Nothing</td></tr></tbody></table></div>',
