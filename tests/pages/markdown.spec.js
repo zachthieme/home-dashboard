@@ -39,6 +39,18 @@ test.describe('links', () => {
     expect(await html(box)).toBe('<p>Try <a href="go/https://example.com/runbooks/fans">https://example.com/runbooks/fans</a>, then ask.</p>');
   });
 
+  test('an http:// address in angle brackets becomes a link', async ({ page, dash }) => {
+    const box = await draw(page, dash, 'The switch is at <http://switch.example.com/ports> today.');
+    expect(await html(box)).toBe('<p>The switch is at <a href="go/http://switch.example.com/ports">http://switch.example.com/ports</a> today.</p>');
+  });
+
+  test('a bare address becomes a link, without the ), ; or : after it', async ({ page, dash }) => {
+    const box = await draw(page, dash, 'Both (see https://example.com/runbooks/ups) and https://example.com/runbooks/fans; read https://example.com/runbooks/disks: it helps.');
+    expect(await html(box)).toBe('<p>Both (see <a href="go/https://example.com/runbooks/ups">https://example.com/runbooks/ups</a>)'
+      + ' and <a href="go/https://example.com/runbooks/fans">https://example.com/runbooks/fans</a>;'
+      + ' read <a href="go/https://example.com/runbooks/disks">https://example.com/runbooks/disks</a>: it helps.</p>');
+  });
+
   test('a bare http:// address becomes a link', async ({ page, dash }) => {
     const box = await draw(page, dash, 'The switch is at http://switch.example.com/ports today.');
     expect(await html(box)).toBe('<p>The switch is at <a href="go/http://switch.example.com/ports">http://switch.example.com/ports</a> today.</p>');
@@ -77,6 +89,16 @@ test.describe('inline', () => {
   test('bold, emphasis and code', async ({ page, dash }) => {
     const box = await draw(page, dash, 'Stop **every app** on it, *then* run `talosctl reboot --wait`.');
     expect(await html(box)).toBe('<p>Stop <strong>every app</strong> on it, <em>then</em> run <code>talosctl reboot --wait</code>.</p>');
+  });
+
+  test('two bold parts, and two emphasised ones, stay separate', async ({ page, dash }) => {
+    const box = await draw(page, dash, ['Pull **the plug** and **the cable**.', '', 'Check *this* and *that*.'].join('\n'));
+    expect(await html(box)).toBe('<p>Pull <strong>the plug</strong> and <strong>the cable</strong>.</p><p>Check <em>this</em> and <em>that</em>.</p>');
+  });
+
+  test('code inside emphasis', async ({ page, dash }) => {
+    const box = await draw(page, dash, 'Then *run `talosctl health` again* and wait.');
+    expect(await html(box)).toBe('<p>Then <em>run <code>talosctl health</code> again</em> and wait.</p>');
   });
 
   test("code inside a link's name", async ({ page, dash }) => {
@@ -165,6 +187,16 @@ test.describe('tables', () => {
     expect(await html(box.locator('tbody'))).toBe('<tr><td><code>DATA_DIR</code></td><td><strong>Needed</strong>, see <a href="go/setup.md">setup</a></td></tr>');
   });
 
+  test('inline formatting in header cells', async ({ page, dash }) => {
+    const box = await draw(page, dash, ['| `DATA_DIR` | **Needed** | See [setup](setup.md) |', '|---|---|---|', '| a | b | c |'].join('\n'));
+    expect(await html(box.locator('thead'))).toBe('<tr><th><code>DATA_DIR</code></th><th><strong>Needed</strong></th><th>See <a href="go/setup.md">setup</a></th></tr>');
+  });
+
+  test('two escaped | in one cell both show as a plain |', async ({ page, dash }) => {
+    const box = await draw(page, dash, ['| Command | Does |', '|---|---|', '| `a \\| b \\| c` | pipes a \\| b \\| c |'].join('\n'));
+    expect(await html(box.locator('tbody'))).toBe('<tr><td><code>a | b | c</code></td><td>pipes a | b | c</td></tr>');
+  });
+
   test('an escaped | shows as a plain |', async ({ page, dash }) => {
     const box = await draw(page, dash, ['| Command | Does |', '|---|---|', '| `a \\| b` | pipes a into b \\| c |'].join('\n'));
     expect(await html(box.locator('tbody'))).toBe('<tr><td><code>a | b</code></td><td>pipes a into b | c</td></tr>');
@@ -179,6 +211,12 @@ test.describe('code blocks', () => {
     await expect(box.locator('> *')).toHaveCount(1);
     expect(await box.locator('.code > pre > code').evaluate(e => e.textContent)).toBe(lines.join('\n'));
     await expect(box.locator('.code *:not(pre, code)')).toHaveCount(0);
+  });
+
+  test('keep blank and indented lines and spaces at their start and end', async ({ page, dash }) => {
+    const blank = ['', 'echo one   ', 'echo two', ''], indented = ['    echo three', 'echo four'];
+    const box = await draw(page, dash, ['```', ...blank, '```', '', '```', ...indented, '```'].join('\n'));
+    expect(await box.locator('.code > pre > code').evaluateAll(es => es.map(e => e.textContent))).toEqual([blank.join('\n'), indented.join('\n')]);
   });
 
   test('can be focused with the keyboard', async ({ page, dash }) => {
@@ -235,6 +273,52 @@ test.describe('safety', () => {
       `${tags[0]} before bold.`, `${tags[1]} before emphasis.`, `${tags[0]} before code.`, `${tags[1]} before a link.`,
     ]);
     await expect(box.locator('p > :is(strong, em, code, a)')).toHaveText(['bold', 'emphasis', 'code', 'a link']);
+    expect(await page.evaluate(() => window.ran)).toBeUndefined();
+  });
+
+  test('HTML after bold, emphasis, inline code or a link shows as text and never becomes an element', async ({ page, dash }) => {
+    const box = await draw(page, dash, [
+      `After **bold** ${tags[0]}`, '',
+      `After *emphasis* ${tags[1]}`, '',
+      `After \`code\` ${tags[0]}`, '',
+      `After [a link](a.md) ${tags[1]}`, '',
+      `Between **bold** ${tags[0]} and *emphasis*.`,
+    ].join('\n'));
+    await expect(box.locator('img, script')).toHaveCount(0);
+    await expect(box.locator('p')).toHaveText([
+      `After bold ${tags[0]}`, `After emphasis ${tags[1]}`, `After code ${tags[0]}`, `After a link ${tags[1]}`, `Between bold ${tags[0]} and emphasis.`,
+    ]);
+    await expect(box.locator('p > :is(strong, em, code, a)')).toHaveText(['bold', 'emphasis', 'code', 'a link', 'bold', 'emphasis']);
+    expect(await page.evaluate(() => window.ran)).toBeUndefined();
+  });
+
+  test('HTML before a bare address shows as text and never becomes an element', async ({ page, dash }) => {
+    const box = await draw(page, dash, `${tags[0]} ${tags[1]} see https://example.com/runbooks/disks today.`);
+    await expect(box.locator('img, script')).toHaveCount(0);
+    await expect(box.locator('p')).toHaveText(`${tags[0]} ${tags[1]} see https://example.com/runbooks/disks today.`);
+    await expect(box.locator('p > a')).toHaveText('https://example.com/runbooks/disks');
+    expect(await page.evaluate(() => window.ran)).toBeUndefined();
+  });
+
+  test("HTML in a table's header cell shows as text and never becomes an element", async ({ page, dash }) => {
+    const box = await draw(page, dash, [`| ${tags[0]} | **${tags[1]}** |`, '|---|---|', '| a | b |'].join('\n'));
+    await expect(box.locator('img, script')).toHaveCount(0);
+    await expect(box.locator('th')).toHaveText(tags);
+    await expect(box.locator('th strong')).toHaveText(tags[1]);
+    expect(await page.evaluate(() => window.ran)).toBeUndefined();
+  });
+
+  test("HTML in the name of a link that's refused shows as text and never becomes an element", async ({ page, dash }) => {
+    const box = await draw(page, dash, `Not [${tags[0]}](no.md) or [${tags[1]} **here**](no.md).`, ['no.md']);
+    await expect(box.locator('img, script, a')).toHaveCount(0);
+    await expect(box.locator('p > span')).toHaveText([tags[0], `${tags[1]} here`]);
+    expect(await page.evaluate(() => window.ran)).toBeUndefined();
+  });
+
+  test('HTML in code in double backticks shows as text and never becomes an element', async ({ page, dash }) => {
+    const box = await draw(page, dash, `Run \`\`${tags[0]}\`\` and \`\`${tags[1]}\`\`.`);
+    await expect(box.locator('img, script')).toHaveCount(0);
+    await expect(box.locator('code')).toHaveText(tags);
     expect(await page.evaluate(() => window.ran)).toBeUndefined();
   });
 
