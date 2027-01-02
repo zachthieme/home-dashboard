@@ -131,6 +131,14 @@ test.describe('after a check or an install', () => {
     await expect(page.locator('#next')).toContainText('Talos is on example-board-one. Next, label it in Omni');
   });
 
+  test("the last job's name is its own Pi's, not the first one's or the last one's", async ({ page, dash }) => {
+    const three = [BOARD, pi('example-board-two', '02:00:00:00:00:02'), pi('example-board-three', '02:00:00:00:00:03')];
+    const done = job('install', 'done', ['Waiting for the Pi to start from the network', 'Erasing /dev/nvme0n1', 'Talos is on it'], { name: three[1].name, mac: three[1].mac });
+    await dash.open('setup.html', { 'api/setup': answer({ boards: three, job: done }) });
+    await expect(page.locator('#last-name')).toBeVisible();
+    await expect(page.locator('#last-name')).toHaveText('example-board-two');
+  });
+
   test('a finished install has no next step once the Pi is in the cluster', async ({ page, dash }) => {
     const done = job('install', 'done', ['Waiting for the Pi to start from the network', 'Erasing /dev/nvme0n1', 'Talos is on it']);
     await dash.open('setup.html', { 'api/setup': answer({ boards: [{ ...BOARD, inCluster: true }], job: done }) });
@@ -184,7 +192,13 @@ test.describe("when something isn't answering", () => {
   });
 
   test("without the dashboard, it says what's shown may be old", async ({ page, dash }) => {
-    await dash.open('setup.html', { 'api/setup': null });
+    await dash.open('setup.html', { 'api/setup': () => null });
+    await expect(page.locator('#notice')).toBeVisible();
+    await expect(page.locator('#notice')).toHaveText('The dashboard isn’t answering. What’s shown may be old.');
+  });
+
+  test("after an error from the dashboard, it says what's shown may be old, though the answer looks right", async ({ page, dash }) => {
+    await dash.open('setup.html', { 'api/setup': () => ({ status: 500, json: answer({ boards: [BOARD] }) }) });
     await expect(page.locator('#notice')).toBeVisible();
     await expect(page.locator('#notice')).toHaveText('The dashboard isn’t answering. What’s shown may be old.');
   });
@@ -221,6 +235,19 @@ test.describe('when it refreshes', () => {
     await expect(page.locator('#confirm-label')).toContainText('Type example-board-one to confirm');
     await expect(page.getByRole('button', { name: 'Erase and install' })).toBeDisabled();
   });
+
+  // The error's answer looks right but has no Pis, so a page that read it anyway would lose the one it showed.
+  for (const [what, failed] of [['the dashboard stops answering', () => null], ['the dashboard answers with an error', () => ({ status: 500, json: answer({ boards: [] }) })]]) {
+    test(`if ${what}, it says what's shown may be old, and still shows the Pi it showed`, async ({ page, dash }) => {
+      await dash.open('setup.html', { 'api/setup': answer({ boards: [BOARD] }) });
+      await expect(page.getByRole('button', { name: /example-board-one/ })).toBeVisible();
+      await expect(page.locator('#notice')).toBeHidden();
+      await refresh(page, dash, failed);
+      await expect(page.locator('#notice')).toBeVisible();
+      await expect(page.locator('#notice')).toHaveText('The dashboard isn’t answering. What’s shown may be old.');
+      await expect(page.getByRole('button', { name: /example-board-one/ })).toBeVisible();
+    });
+  }
 });
 
 test.describe('its buttons', () => {
