@@ -214,3 +214,20 @@ test.describe('names', () => {
     await expect(cards.nth(1)).toHaveAccessibleName(/^Slot 2, talos-beta, /);
   });
 });
+
+// The names on the cards, in the tray's order, for nodes with the given names
+// and a machine outside the cluster for each name in outside.
+async function shown(page, dash, names, outside = []) {
+  const cards = await open(page, dash, {
+    nodes: names.map(n => pi(n)),
+    readings: Object.fromEntries([...names, ...outside].map(n => [n, reading()])),
+    slots: [...names, ...outside],
+  });
+  return Promise.all((await cards.all()).map(async c => (await lines(c))[0]));
+}
+
+test.describe('names that would be the same', () => {
+  test('nodes whose short names match show what comes after their shared start', async ({ page, dash }) => {
+    expect(await shown(page, dash, ['talos-pi-one', 'talos-pi-two', 'talos-nas-x'])).toEqual(['pi-one', 'pi-two', 'nas']);
+  });
+});
