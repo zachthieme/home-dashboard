@@ -17,8 +17,12 @@ const HEADER = { now: ago(0), links: [], alerts: { configured: false, ok: false,
 
 const test = base.extend({
   // dash.open('setup.html', { 'api/setup': {...} }) opens a page. An answer is
-  // what to send as JSON, or a function of the request that returns
-  // { status, json }, or null to fail it as if the dashboard weren't there.
+  // what to send as JSON, with status 200, or a function of the request. The
+  // function returns what to send, such as { status, json }, or null to fail
+  // the request as if the dashboard weren't there. Only a function can fail a
+  // request or send an error: a plain null is sent as JSON, as a successful
+  // answer of null, and so is { status: 500, json: ... } unless a function
+  // returns it.
   // Calling dash.answer changes one while the page is open.
   // dash.sent lists what the page posted, as { path, body }.
   dash: async ({ page }, use) => {

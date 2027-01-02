@@ -64,10 +64,11 @@ test("a runbook's links still go from RUNBOOKS_URL", async ({ page, dash }) => {
 
 test('a runbook links only to http and https addresses', async ({ page, dash }) => {
   const data = runbooks(TOP);
-  data.books[0].text = 'Not [the script](javascript:window.ran=true), [the page](data:text/html,hello) or [the files](ftp://files.example.com/x), but [the status](https://status.example.com/).';
+  data.books[0].text = 'Not [the script](javascript:window.ran=true), [the page](data:text/html,hello) or [the files](ftp://files.example.com/x), but [the status](https://status.example.com/) and [the switch](http://switch.example.com/ports).';
   await dash.open('runbooks.html#deploy-an-app', { 'api/runbooks': data });
   await expect(page.locator('#title')).toHaveText('Deploy an app');
-  await expect(page.locator('#text')).toHaveText('Not the script, the page or the files, but the status.');
-  await expect(page.locator('#text a')).toHaveCount(1);
+  await expect(page.locator('#text')).toHaveText('Not the script, the page or the files, but the status and the switch.');
+  await expect(page.locator('#text a')).toHaveCount(2);
   expect(await href(page, 'the status')).toBe('https://status.example.com/');
+  expect(await href(page, 'the switch')).toBe('http://switch.example.com/ports');
 });
