@@ -265,22 +265,45 @@ func (c *Client) read(ctx context.Context, repo, path string) (cached, error) {
 	return cached{f.SHA, string(b)}, nil
 }
 
+// MarkdownFiles is what Markdown read from a folder of a repository.
+type MarkdownFiles struct {
+	Files map[string]string // text, by file name
+	// At is where each of Files is, as a path relative to the folder: its name
+	// for one in the folder, or such as "../CHANGELOG.md" for an extra file at
+	// the top of the repo.
+	At map[string]string
+}
+
+// relativeTo gives path (from the top of the repo) as a path relative to dir,
+// for a path that is in dir or in a folder above it. Slashes at either end of
+// either don't count.
+func relativeTo(dir, path string) string {
+	dir, path = strings.Trim(dir, "/"), strings.Trim(path, "/")
+	if dir == "" {
+		return path
+	}
+	if rest, ok := strings.CutPrefix(path, dir+"/"); ok {
+		return rest
+	}
+	return strings.Repeat("../", strings.Count(dir, "/")+1) + path
+}
+
 // Markdown reads the Markdown files in dir of repo, and the extra files (such as
 // "CHANGELOG.md" at the top), keyed by file name. An extra file replaces a file
 // of the same name in dir. An extra file the repo doesn't have (GitHub answers
 // 404) is left out of the result; any other failure to read one fails the whole
 // call. A file in dir that hasn't changed since the last call isn't downloaded
 // again.
-func (c *Client) Markdown(ctx context.Context, repo, dir string, extra ...string) (map[string]string, error) {
+func (c *Client) Markdown(ctx context.Context, repo, dir string, extra ...string) (MarkdownFiles, error) {
 	var list []file
 	if err := c.call(ctx, contentsPath(repo, dir), &list); err != nil {
-		return nil, fmt.Errorf("list %s of %s: %w", dir, repo, err)
+		return MarkdownFiles{}, fmt.Errorf("list %s of %s: %w", dir, repo, err)
 	}
 	c.mu.Lock()
 	known := c.files
 	c.mu.Unlock()
 	fresh := map[string]cached{}
-	out := map[string]string{}
+	out := MarkdownFiles{Files: map[string]string{}, At: map[string]string{}}
 	for _, f := range list {
 		if f.Type != "file" || !strings.HasSuffix(f.Name, ".md") {
 			continue
@@ -289,10 +312,10 @@ func (c *Client) Markdown(ctx context.Context, repo, dir string, extra ...string
 		if !ok || got.sha != f.SHA {
 			var err error
 			if got, err = c.read(ctx, repo, f.Path); err != nil {
-				return nil, err
+				return MarkdownFiles{}, err
 			}
 		}
-		fresh[f.Path], out[f.Name] = got, got.text
+		fresh[f.Path], out.Files[f.Name], out.At[f.Name] = got, got.text, f.Name
 	}
 	for _, p := range extra {
 		got, err := c.read(ctx, repo, p)
@@ -300,13 +323,13 @@ func (c *Client) Markdown(ctx context.Context, repo, dir string, extra ...string
 			continue
 		}
 		if err != nil {
-			return nil, err
+			return MarkdownFiles{}, err
 		}
 		_, name, _ := strings.Cut("/"+p, "/")
 		if i := strings.LastIndex(name, "/"); i >= 0 {
 			name = name[i+1:]
 		}
-		out[name] = got.text
+		out.Files[name], out.At[name] = got.text, relativeTo(dir, p)
 	}
 	c.mu.Lock()
 	c.files = fresh

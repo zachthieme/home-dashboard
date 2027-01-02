@@ -164,9 +164,9 @@ func run() error {
 	if runbookRepo != "" {
 		wg.Go(func() {
 			pollGitHub(ctx, "runbooks", func() error {
-				files, err := gh.Markdown(ctx, runbookRepo, env("RUNBOOKS_PATH", "runbooks"), "CHANGELOG.md")
+				found, err := gh.Markdown(ctx, runbookRepo, env("RUNBOOKS_PATH", "runbooks"), "CHANGELOG.md")
 				if err == nil {
-					srv.SetRunbooks(files) // on a failure, keep what was read last
+					srv.SetRunbooks(found) // on a failure, keep what was read last
 				}
 				return err
 			})

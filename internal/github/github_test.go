@@ -126,15 +126,15 @@ func TestMarkdown(t *testing.T) {
 	defer srv.Close()
 	c := New(srv.URL, "secret")
 	got, err := c.Markdown(t.Context(), "me/lab", "runbooks", "CHANGELOG.md")
-	if err != nil || !reflect.DeepEqual(got, map[string]string{"a.md": "# A\n\nDo v1", "CHANGELOG.md": "# Changelog"}) {
-		t.Fatalf("got %q, %v", got, err)
+	if err != nil || !reflect.DeepEqual(got.Files, map[string]string{"a.md": "# A\n\nDo v1", "CHANGELOG.md": "# Changelog"}) {
+		t.Fatalf("got %q, %v", got.Files, err)
 	}
 	if _, err := c.Markdown(t.Context(), "me/lab", "runbooks", "CHANGELOG.md"); err != nil || reads["/repos/me/lab/contents/runbooks/a.md"] != 1 {
 		t.Errorf("an unchanged file was downloaded again (%d reads), %v", reads["/repos/me/lab/contents/runbooks/a.md"], err)
 	}
 	sha = "v2"
-	if got, err := c.Markdown(t.Context(), "me/lab", "runbooks"); err != nil || got["a.md"] != "# A\n\nDo v2" {
-		t.Errorf("a changed file: %q, %v", got, err)
+	if got, err := c.Markdown(t.Context(), "me/lab", "runbooks"); err != nil || got.Files["a.md"] != "# A\n\nDo v2" {
+		t.Errorf("a changed file: %q, %v", got.Files, err)
 	}
 	if _, err := New(srv.URL, "wrong").Markdown(t.Context(), "me/lab", "runbooks"); !errors.Is(err, ErrRefused) {
 		t.Errorf("without access: %v, want ErrRefused", err)
@@ -183,8 +183,8 @@ func TestMarkdownWithoutTopChangelog(t *testing.T) {
 	missing := http.StatusNotFound
 	c := changelogRepo(t, map[string]string{"a.md": "# A"}, &missing)
 	got, err := c.Markdown(t.Context(), "me/lab", "runbooks", "CHANGELOG.md")
-	if err != nil || !reflect.DeepEqual(got, map[string]string{"a.md": "# A"}) {
-		t.Errorf("got %q, %v; want the folder's files and no error", got, err)
+	if err != nil || !reflect.DeepEqual(got.Files, map[string]string{"a.md": "# A"}) {
+		t.Errorf("got %q, %v; want the folder's files and no error", got.Files, err)
 	}
 }
 
@@ -192,30 +192,30 @@ func TestMarkdownFolderChangelog(t *testing.T) {
 	top := http.StatusNotFound
 	c := changelogRepo(t, map[string]string{"a.md": "# A", "CHANGELOG.md": "# Folder changelog"}, &top)
 	want := map[string]string{"a.md": "# A", "CHANGELOG.md": "# Folder changelog"}
-	if got, err := c.Markdown(t.Context(), "me/lab", "runbooks", "CHANGELOG.md"); err != nil || !reflect.DeepEqual(got, want) {
-		t.Errorf("without a top-level one: got %q, %v; want the folder's", got, err)
+	if got, err := c.Markdown(t.Context(), "me/lab", "runbooks", "CHANGELOG.md"); err != nil || !reflect.DeepEqual(got.Files, want) {
+		t.Errorf("without a top-level one: got %q, %v; want the folder's", got.Files, err)
 	}
 
 	top = http.StatusOK
-	if got, err := c.Markdown(t.Context(), "me/lab", "runbooks", "CHANGELOG.md"); err != nil || got["CHANGELOG.md"] != "# Top changelog" {
-		t.Errorf("with both: got %q, %v; want the top-level one", got, err)
+	if got, err := c.Markdown(t.Context(), "me/lab", "runbooks", "CHANGELOG.md"); err != nil || got.Files["CHANGELOG.md"] != "# Top changelog" {
+		t.Errorf("with both: got %q, %v; want the top-level one", got.Files, err)
 	}
 
 	top = http.StatusNotFound
-	if got, err := c.Markdown(t.Context(), "me/lab", "runbooks", "CHANGELOG.md"); err != nil || !reflect.DeepEqual(got, want) {
-		t.Errorf("once the top-level one is removed: got %q, %v; want the folder's", got, err)
+	if got, err := c.Markdown(t.Context(), "me/lab", "runbooks", "CHANGELOG.md"); err != nil || !reflect.DeepEqual(got.Files, want) {
+		t.Errorf("once the top-level one is removed: got %q, %v; want the folder's", got.Files, err)
 	}
 }
 
 func TestMarkdownTopChangelogRemoved(t *testing.T) {
 	top := http.StatusOK
 	c := changelogRepo(t, map[string]string{"a.md": "# A"}, &top)
-	if got, err := c.Markdown(t.Context(), "me/lab", "runbooks", "CHANGELOG.md"); err != nil || got["CHANGELOG.md"] != "# Top changelog" {
-		t.Fatalf("got %q, %v", got, err)
+	if got, err := c.Markdown(t.Context(), "me/lab", "runbooks", "CHANGELOG.md"); err != nil || got.Files["CHANGELOG.md"] != "# Top changelog" {
+		t.Fatalf("got %q, %v", got.Files, err)
 	}
 	top = http.StatusNotFound
-	if got, err := c.Markdown(t.Context(), "me/lab", "runbooks", "CHANGELOG.md"); err != nil || !reflect.DeepEqual(got, map[string]string{"a.md": "# A"}) {
-		t.Errorf("once it's removed: got %q, %v; want it gone", got, err)
+	if got, err := c.Markdown(t.Context(), "me/lab", "runbooks", "CHANGELOG.md"); err != nil || !reflect.DeepEqual(got.Files, map[string]string{"a.md": "# A"}) {
+		t.Errorf("once it's removed: got %q, %v; want it gone", got.Files, err)
 	}
 }
 
@@ -252,5 +252,62 @@ func TestMarkdownMissingRunbooks(t *testing.T) {
 	_, err = New(srv.URL, "").Markdown(t.Context(), "me/lab", "runbooks", "CHANGELOG.md")
 	if !errors.Is(err, ErrRefused) || err.Error() != "read runbooks/gone.md: GitHub refused: 404 Not Found" {
 		t.Errorf("a missing runbook: %v, want ErrRefused", err)
+	}
+}
+
+// Markdown says where each file it read is, relative to the folder, so that a
+// changelog at the top of the repo can be told from one among the runbooks.
+func TestMarkdownSaysWhereFilesAre(t *testing.T) {
+	b64 := func(s string) string { return base64.StdEncoding.EncodeToString([]byte(s)) }
+	for _, c := range []struct{ dir, folder, top string }{
+		{"runbooks", "runbooks", "../CHANGELOG.md"},
+		{"docs/runbooks", "docs/runbooks", "../../CHANGELOG.md"},
+		{"/docs/runbooks/", "docs/runbooks", "../../CHANGELOG.md"},
+		{"/", "", "CHANGELOG.md"},
+	} {
+		inFolder := func(name string) string {
+			if c.folder == "" {
+				return name
+			}
+			return c.folder + "/" + name
+		}
+		top := true
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			file := func(path, text string) {
+				_, _ = w.Write([]byte(`{"name":"x","path":"` + path + `","type":"file","sha":"s","encoding":"base64","content":"` + b64(text) + `"}`))
+			}
+			switch r.URL.Path {
+			case strings.TrimSuffix("/repos/me/lab/contents/"+c.folder, "/"), "/repos/me/lab/contents/":
+				_, _ = w.Write([]byte(`[{"name":"a.md","path":"` + inFolder("a.md") + `","type":"file","sha":"a"},
+					{"name":"CHANGELOG.md","path":"` + inFolder("CHANGELOG.md") + `","type":"file","sha":"c"}]`))
+			case "/repos/me/lab/contents/" + inFolder("a.md"):
+				file(inFolder("a.md"), "# A")
+			case "/repos/me/lab/contents/CHANGELOG.md":
+				if !top {
+					w.WriteHeader(http.StatusNotFound)
+					return
+				}
+				file("CHANGELOG.md", "# Top changelog")
+			case "/repos/me/lab/contents/" + inFolder("CHANGELOG.md"):
+				file(inFolder("CHANGELOG.md"), "# Folder changelog")
+			default:
+				w.WriteHeader(http.StatusNotFound)
+			}
+		}))
+		cl := New(srv.URL, "")
+		got, err := cl.Markdown(t.Context(), "me/lab", c.dir, "CHANGELOG.md")
+		if want := map[string]string{"a.md": "a.md", "CHANGELOG.md": c.top}; err != nil || !reflect.DeepEqual(got.At, want) || got.Files["CHANGELOG.md"] != "# Top changelog" {
+			t.Errorf("%q with a top-level changelog: got %+v, %v; want At %q", c.dir, got, err, want)
+		}
+		top = false
+		if c.folder == "" {
+			srv.Close()
+			continue // the top is the folder
+		}
+		got, err = cl.Markdown(t.Context(), "me/lab", c.dir, "CHANGELOG.md")
+		if want := map[string]string{"a.md": "a.md", "CHANGELOG.md": "CHANGELOG.md"}; err != nil || !reflect.DeepEqual(got.At, want) || got.Files["CHANGELOG.md"] != "# Folder changelog" {
+			t.Errorf("%q once the top-level one is gone: got %+v, %v; want At %q", c.dir, got, err, want)
+		}
+		srv.Close()
 	}
 }

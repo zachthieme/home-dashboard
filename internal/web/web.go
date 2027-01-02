@@ -171,7 +171,7 @@ type Server struct {
 	changelog               string // the dashboard's own
 
 	mu       sync.Mutex
-	fetched  map[string]string // runbooks read from GitHub, by file name; nil: use the folder
+	fetched  github.MarkdownFiles // runbooks read from GitHub, and where each is; nil Files: use the folder
 	gw       Gateway
 	devices  []unifi.Device
 	devOK    bool
