@@ -8,6 +8,7 @@ import (
 	"io"
 	"log"
 	"log/slog"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -20,11 +21,13 @@ import (
 
 	"github.com/zachthieme/home-dashboard/internal/alerts"
 	"github.com/zachthieme/home-dashboard/internal/fleet"
+	"github.com/zachthieme/home-dashboard/internal/github"
 	"github.com/zachthieme/home-dashboard/internal/history"
 	"github.com/zachthieme/home-dashboard/internal/kube"
 	"github.com/zachthieme/home-dashboard/internal/netbox"
 	"github.com/zachthieme/home-dashboard/internal/store"
 	"github.com/zachthieme/home-dashboard/internal/unifi"
+	"github.com/zachthieme/home-dashboard/internal/updates"
 	"github.com/zachthieme/home-dashboard/internal/web"
 )
 
@@ -376,7 +379,10 @@ func (f *fakeSource) serve(w http.ResponseWriter, r *http.Request) {
 	f.mu.Lock()
 	f.asked = append(f.asked, path)
 	f.queries = append(f.queries, r.URL.Query())
-	a, found := f.answers[path]
+	a, found := f.answers[path+"?query="+r.URL.Query().Get("query")]
+	if !found {
+		a, found = f.answers[path]
+	}
 	f.mu.Unlock()
 	switch {
 	case !found:
@@ -411,7 +417,8 @@ func (f *fakeSource) awaitHeld(t *testing.T, n int, what string) {
 	}
 }
 
-// set answers path so from now on.
+// set answers path so from now on. A path followed by "?query=" and a
+// query answers only requests with that query parameter.
 func (f *fakeSource) set(path string, a sourceAnswer) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -1358,5 +1365,305 @@ func TestPollGitHubReadsEveryFiveMinutesAndLogsWhat(t *testing.T) {
 			t.Errorf("read at %v, want %v", s.at, want)
 		}
 		checkLogs(t, logs, "WARN can't read from GitHub err", "INFO reading from GitHub again what=runbooks")
+	})
+}
+
+// Updates.
+
+// envOf is a getenv that has only vars.
+func envOf(vars map[string]string) func(string) string {
+	return func(k string) string { return vars[k] }
+}
+
+func TestReadUpdatesSetup(t *testing.T) {
+	const metrics = "http://vm:8428"
+	for _, c := range []struct {
+		name     string
+		vars     map[string]string
+		wantOn   bool
+		wantApps []string
+		wantErr  bool
+		wantLog  []string
+	}{
+		{name: "unset", vars: map[string]string{"METRICS_URL": metrics, "UPDATES_RELEASES": "Talos=siderolabs/talos"}, wantApps: []string{"Talos"}},
+		{name: "anything but true", vars: map[string]string{"UPDATES": "yes", "METRICS_URL": metrics}},
+		{name: "true", vars: map[string]string{"UPDATES": " true ", "METRICS_URL": metrics}, wantOn: true},
+		{name: "true with releases", vars: map[string]string{"UPDATES": "true", "METRICS_URL": metrics, "UPDATES_RELEASES": "Talos=siderolabs/talos, Omni=siderolabs/omni,"},
+			wantOn: true, wantApps: []string{"Talos", "Omni"}},
+		{name: "true without METRICS_URL", vars: map[string]string{"UPDATES": "true"},
+			wantLog: []string{"WARN UPDATES is true, but METRICS_URL is not set: no updates"}},
+		{name: "releases that can't be parsed", vars: map[string]string{"UPDATES": "true", "METRICS_URL": metrics, "UPDATES_RELEASES": "Talos"}, wantErr: true},
+		{name: "releases that can't be parsed, while it's off", vars: map[string]string{"UPDATES_RELEASES": "Talos=a/b,Talos=c/d"}, wantErr: true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			logs := captureSourceLogs(t)
+			set, err := readUpdatesSetup(envOf(c.vars))
+			if c.wantErr {
+				if err == nil || !strings.Contains(err.Error(), "UPDATES_RELEASES") {
+					t.Errorf("error %v, want one that names UPDATES_RELEASES", err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			var apps []string
+			for _, r := range set.releases {
+				apps = append(apps, r.App)
+			}
+			if set.on != c.wantOn || !slices.Equal(apps, c.wantApps) {
+				t.Errorf("on %v for %q, want on %v for %q", set.on, apps, c.wantOn, c.wantApps)
+			}
+			checkLogs(t, logs, c.wantLog...)
+		})
+	}
+}
+
+const (
+	queryPath        = "/api/v1/query"
+	talosReleasePath = "/repos/siderolabs/talos/releases/latest"
+	omniReleasePath  = "/repos/siderolabs/omni/releases/latest"
+)
+
+// vector is the metrics server's answer with these series, each written as
+// its labels' JSON, with the value 1.
+func vector(series ...string) sourceAnswer {
+	var rs []string
+	for _, s := range series {
+		rs = append(rs, fmt.Sprintf(`{"metric":%s,"value":[1,"1"]}`, s))
+	}
+	return ok(`{"status":"success","data":{"resultType":"vector","result":[` + strings.Join(rs, ",") + `]}}`)
+}
+
+var checkZero = ok(`{"status":"success","data":{"resultType":"vector","result":[{"metric":{},"value":[1,"0"]}]}}`)
+
+// setUpdateMetrics answers m's three queries: Plex's row in updates_ready,
+// checkOK for updates_check_ok, and that Talos runs talos.
+func setUpdateMetrics(m *fakeSource, checkOK sourceAnswer, talos string) {
+	m.set(queryPath+"?query=updates_ready", vector(`{"app":"Plex","current":"1.40.0","latest":"1.41.0"}`))
+	m.set(queryPath+"?query=updates_check_ok", checkOK)
+	m.set(queryPath+"?query=updates_running", vector(fmt.Sprintf(`{"app":"Talos","version":%q}`, talos)))
+}
+
+func release(tag string) sourceAnswer { return ok(fmt.Sprintf(`{"tag_name":%q}`, tag)) }
+
+// startUpdatesFrom starts what run starts for updates, in the bubble, with
+// these settings and m and g as the metrics server and GitHub.
+func startUpdatesFrom(t *testing.T, m, g *fakeSource, vars map[string]string) (*web.Server, func()) {
+	t.Helper()
+	vars["METRICS_URL"] = m.URL
+	set, err := readUpdatesSetup(envOf(vars))
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := web.New(store.New(), nil, nil, false, false, nil, "")
+	return srv, startPolling(func(ctx context.Context) {
+		var wg sync.WaitGroup
+		startUpdates(ctx, &wg, set, history.New(m.URL), github.New(g.URL, ""), srv)
+		wg.Wait()
+	})
+}
+
+func shownUpdates(t *testing.T, srv *web.Server) (u updates.View) {
+	t.Helper()
+	var got struct {
+		Updates updates.View `json:"updates"`
+	}
+	shownJSON(t, srv, "/api/header", &got)
+	return got.Updates
+}
+
+// checkUpdates checks the rows and the apps that couldn't be checked, as
+// "Plex 1.40.0 → 1.41.0" and "Talos ?".
+func checkUpdates(t *testing.T, srv *web.Server, want ...string) {
+	t.Helper()
+	u := shownUpdates(t, srv)
+	var got []string
+	for _, r := range u.Ready {
+		got = append(got, r.App+" "+r.Current+" → "+r.Latest)
+	}
+	for _, a := range u.Unchecked {
+		got = append(got, a+" ?")
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("updates show %q, want %q", got, want)
+	}
+}
+
+func TestUpdatesOffAsksForNothing(t *testing.T) {
+	m, g := startFakeSource(t, false, ""), startFakeSource(t, false, "")
+	synctest.Test(t, func(t *testing.T) {
+		logs := captureSourceLogs(t)
+		setUpdateMetrics(m, vector(`{}`), "1.10.0")
+		g.set(talosReleasePath, release("v1.11.0"))
+		srv, stop := startUpdatesFrom(t, m, g, map[string]string{"UPDATES_RELEASES": "Talos=siderolabs/talos"})
+		defer stop()
+		c := startSourceClock(m, g)
+		c.until(2 * time.Hour)
+		if m.visited() != nil || g.visited() != nil {
+			t.Errorf("asked the metrics %q and GitHub %q, want nothing", m.visited(), g.visited())
+		}
+		if u := shownUpdates(t, srv); u.On {
+			t.Errorf("the top bar has updates on: %+v", u)
+		}
+		checkLogs(t, logs)
+	})
+}
+
+func TestPollUpdatesReadsTheMetricsEveryFiveMinutesAndEachReleaseEveryHour(t *testing.T) {
+	m, g := startFakeSource(t, false, ""), startFakeSource(t, false, "")
+	synctest.Test(t, func(t *testing.T) {
+		logs := captureSourceLogs(t)
+		setUpdateMetrics(m, vector(`{}`), "1.10.0")
+		g.set(talosReleasePath, release("v1.11.0"))
+		g.set(omniReleasePath, release("v1.3.0"))
+		srv, stop := startUpdatesFrom(t, m, g, map[string]string{"UPDATES": "true",
+			"UPDATES_RELEASES": "Talos=siderolabs/talos,Talosctl=siderolabs/talos,Omni=siderolabs/omni"})
+		defer stop()
+		c := startSourceClock(m, g)
+		checkUpdates(t, srv, "Plex 1.40.0 → 1.41.0", "Talos 1.10.0 → 1.11.0", "Omni ?", "Talosctl ?")
+
+		setUpdateMetrics(m, vector(`{}`), "1.11.0")
+		c.until(5 * time.Minute)
+		checkUpdates(t, srv, "Plex 1.40.0 → 1.41.0", "Omni ?", "Talosctl ?")
+		g.set(talosReleasePath, release("v1.12.0"))
+		c.until(time.Hour + 5*time.Minute)
+		checkUpdates(t, srv, "Plex 1.40.0 → 1.41.0", "Talos 1.11.0 → 1.12.0", "Omni ?", "Talosctl ?")
+
+		var every5 []time.Duration
+		for d := time.Duration(0); d <= 65*time.Minute; d += 5 * time.Minute {
+			every5 = append(every5, d)
+		}
+		asked := map[string]int{}
+		for _, q := range m.queriesOf(queryPath) {
+			asked[q.Get("query")]++
+		}
+		n := len(every5)
+		if want := map[string]int{"updates_ready": n, "updates_check_ok": n, "updates_running": n}; !maps.Equal(asked, want) {
+			t.Errorf("asked the metrics %v, want %v", asked, want)
+		}
+		if got := m.readsOf(queryPath); !slices.Equal(got, every5) {
+			t.Errorf("read the metrics at %v, want %v", got, every5)
+		}
+		hourly := []time.Duration{0, time.Hour}
+		for _, p := range []string{talosReleasePath, omniReleasePath} {
+			if got := g.readsOf(p); !slices.Equal(got, hourly) {
+				t.Errorf("read %s at %v, want %v", p, got, hourly)
+			}
+			if got := len(g.queriesOf(p)); got != 2 { // once for both apps that use it
+				t.Errorf("asked for %s %d times, want 2", p, got)
+			}
+		}
+		checkLogs(t, logs)
+	})
+}
+
+func TestPollUpdatesReadsAFailedReleaseAgainAfterFiveMinutes(t *testing.T) {
+	m, g := startFakeSource(t, false, ""), startFakeSource(t, false, "")
+	synctest.Test(t, func(t *testing.T) {
+		logs := captureSourceLogs(t)
+		setUpdateMetrics(m, vector(`{}`), "1.10.0")
+		g.set(talosReleasePath, broken)
+		srv, stop := startUpdatesFrom(t, m, g, map[string]string{"UPDATES": "true", "UPDATES_RELEASES": "Talos=siderolabs/talos"})
+		defer stop()
+		c := startSourceClock(m, g)
+		u := shownUpdates(t, srv)
+		if !u.On || !u.Tried {
+			t.Errorf("updates %+v, want on and tried once GitHub failed", u)
+		}
+		checkUpdates(t, srv, "Plex 1.40.0 → 1.41.0", "Talos ?")
+		failing := "WARN can't read the latest release from GitHub repo=siderolabs/talos err"
+		checkLogs(t, logs, failing)
+
+		c.until(7 * time.Minute)
+		g.set(talosReleasePath, release("v1.11.0"))
+		c.until(time.Hour + 20*time.Minute)
+		checkUpdates(t, srv, "Plex 1.40.0 → 1.41.0", "Talos 1.10.0 → 1.11.0")
+		again := "INFO reading the latest release from GitHub again repo=siderolabs/talos"
+		checkLogs(t, logs, failing, again)
+
+		// A tag that isn't numbers is a failed read too, and the last
+		// release stays.
+		g.set(talosReleasePath, release("v1.14.0-beta.0"))
+		c.until(2*time.Hour + 20*time.Minute)
+		checkUpdates(t, srv, "Plex 1.40.0 → 1.41.0", "Talos 1.10.0 → 1.11.0")
+		checkLogs(t, logs, failing, again, failing)
+
+		want := []time.Duration{0, 5 * time.Minute, 10 * time.Minute, time.Hour + 10*time.Minute, 2*time.Hour + 10*time.Minute, 2*time.Hour + 15*time.Minute, 2*time.Hour + 20*time.Minute}
+		if got := g.readsOf(talosReleasePath); !slices.Equal(got, want) {
+			t.Errorf("read the release at %v, want %v", got, want)
+		}
+	})
+}
+
+func TestPollUpdatesLogsWhenTheMetricsFailAndWhenTheCheckIsntWorking(t *testing.T) {
+	m, g := startFakeSource(t, false, ""), startFakeSource(t, false, "")
+	synctest.Test(t, func(t *testing.T) {
+		logs := captureSourceLogs(t)
+		m.set(queryPath, broken)
+		g.set(talosReleasePath, release("v1.11.0"))
+		srv, stop := startUpdatesFrom(t, m, g, map[string]string{"UPDATES": "true", "UPDATES_RELEASES": "Talos=siderolabs/talos"})
+		defer stop()
+		c := startSourceClock(m, g)
+		if u := shownUpdates(t, srv); !u.Tried || u.MetricsOK || !u.MetricsRead.IsZero() {
+			t.Errorf("updates %+v, want tried, with the metrics never read", u)
+		}
+		checkUpdates(t, srv)
+		failing, again := "WARN can't read the updates from the metrics err", "INFO reading the updates from the metrics again"
+		checkLogs(t, logs, failing)
+
+		setUpdateMetrics(m, vector(`{}`), "1.10.0")
+		c.until(5 * time.Minute)
+		checkUpdates(t, srv, "Plex 1.40.0 → 1.41.0", "Talos 1.10.0 → 1.11.0")
+		checkLogs(t, logs, failing, again)
+
+		// updates_check_ok 0: Plex's row stays as it was, and Talos is still
+		// checked as it changes version.
+		setUpdateMetrics(m, checkZero, "1.11.0")
+		m.set(queryPath+"?query=updates_ready", vector())
+		c.until(10 * time.Minute)
+		checkUpdates(t, srv, "Plex 1.40.0 → 1.41.0")
+		if u := shownUpdates(t, srv); !u.MetricsOK || u.CheckOK || !u.Checked.Equal(c.start.Add(5*time.Minute)) {
+			t.Errorf("updates %+v, want the check not working, last at 5m", u)
+		}
+		checkLogs(t, logs, failing, again, failing)
+
+		setUpdateMetrics(m, vector(`{}`), "1.11.0")
+		c.until(15 * time.Minute)
+		checkUpdates(t, srv, "Plex 1.40.0 → 1.41.0")
+		checkLogs(t, logs, failing, again, failing, again)
+
+		// Missing, and then the metrics failing: the same.
+		m.set(queryPath+"?query=updates_check_ok", vector())
+		c.until(20 * time.Minute)
+		m.set(queryPath+"?query=updates_check_ok", broken)
+		c.until(25 * time.Minute)
+		checkLogs(t, logs, failing, again, failing, again, failing)
+		if u := shownUpdates(t, srv); u.MetricsOK || !u.MetricsRead.Equal(c.start.Add(20*time.Minute)) || u.CheckOK || !u.Checked.Equal(c.start.Add(15*time.Minute)) {
+			t.Errorf("updates %+v, want the metrics failing, last read at 20m, the check last working at 15m", u)
+		}
+	})
+}
+
+func TestPollUpdatesStopsWithoutStoringAReadCutShort(t *testing.T) {
+	m, g := startFakeSource(t, false, ""), startFakeSource(t, false, "")
+	synctest.Test(t, func(t *testing.T) {
+		logs := captureSourceLogs(t)
+		setUpdateMetrics(m, vector(`{}`), "1.10.0")
+		g.set(talosReleasePath, broken)
+		srv, stop := startUpdatesFrom(t, m, g, map[string]string{"UPDATES": "true", "UPDATES_RELEASES": "Talos=siderolabs/talos"})
+		defer stop()
+		c := startSourceClock(m, g)
+		g.set(talosReleasePath, held)
+		m.set(queryPath+"?query=updates_ready", held)
+		c.sleepUntil(5 * time.Minute)
+		m.awaitHeld(t, 1, "the updates from the metrics")
+		g.awaitHeld(t, 1, "Talos's latest release")
+		stop()
+		checkUpdates(t, srv, "Plex 1.40.0 → 1.41.0", "Talos ?")
+		if u := shownUpdates(t, srv); !u.MetricsOK || !u.MetricsRead.Equal(c.start) {
+			t.Errorf("updates %+v, want the metrics as read at the start", u)
+		}
+		checkLogs(t, logs, "WARN can't read the latest release from GitHub repo=siderolabs/talos err")
 	})
 }
