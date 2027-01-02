@@ -34,6 +34,16 @@ test.describe('links', () => {
     expect(await html(box)).toBe('<p>It lives at <a href="go/https://example.com/runbooks/disks">https://example.com/runbooks/disks</a>. Open it.</p>');
   });
 
+  test('a bare address becomes a link, without the comma after it', async ({ page, dash }) => {
+    const box = await draw(page, dash, 'Try https://example.com/runbooks/fans, then ask.');
+    expect(await html(box)).toBe('<p>Try <a href="go/https://example.com/runbooks/fans">https://example.com/runbooks/fans</a>, then ask.</p>');
+  });
+
+  test('a bare http:// address becomes a link', async ({ page, dash }) => {
+    const box = await draw(page, dash, 'The switch is at http://switch.example.com/ports today.');
+    expect(await html(box)).toBe('<p>The switch is at <a href="go/http://switch.example.com/ports">http://switch.example.com/ports</a> today.</p>');
+  });
+
   test("a pair of parentheses in a named link's address belongs to it", async ({ page, dash }) => {
     const box = await draw(page, dash, 'Read [the page](https://example.com/a_(b)).');
     expect(await html(box)).toBe('<p>Read <a href="go/https://example.com/a_(b)">the page</a>.</p>');
@@ -74,6 +84,21 @@ test.describe('inline', () => {
     expect(await html(box)).toBe('<p>Read <a href="go/disks.md">the <code>disks</code> runbook</a>.</p>');
   });
 
+  test('code inside bold', async ({ page, dash }) => {
+    const box = await draw(page, dash, 'Then **run `talosctl health` again** and wait.');
+    expect(await html(box)).toBe('<p>Then <strong>run <code>talosctl health</code> again</strong> and wait.</p>');
+  });
+
+  test('emphasis inside bold, with text after it', async ({ page, dash }) => {
+    const box = await draw(page, dash, 'Then **check *both* cables** at the back.');
+    expect(await html(box)).toBe('<p>Then <strong>check <em>both</em> cables</strong> at the back.</p>');
+  });
+
+  test('code in double backticks can hold a backtick', async ({ page, dash }) => {
+    const box = await draw(page, dash, 'Quote it as ``echo `hostname`x`` in the shell.');
+    expect(await html(box)).toBe('<p>Quote it as <code>echo `hostname`x</code> in the shell.</p>');
+  });
+
   test('code keeps the Markdown characters inside it', async ({ page, dash }) => {
     const box = await draw(page, dash, 'Type `**not bold** [or](a-link)`.');
     expect(await html(box)).toBe('<p>Type <code>**not bold** [or](a-link)</code>.</p>');
@@ -103,6 +128,11 @@ test.describe('lists', () => {
   test('numbered, keeping the first number', async ({ page, dash }) => {
     const box = await draw(page, dash, ['3. Drain the node.', '4) Take the drive out.', '5. Put the new one in.'].join('\n'));
     expect(await html(box)).toBe('<ol start="3"><li>Drain the node.</li><li>Take the drive out.</li><li>Put the new one in.</li></ol>');
+  });
+
+  test('a bulleted list directly followed by a numbered one makes two lists', async ({ page, dash }) => {
+    const box = await draw(page, dash, ['- The drive', '- The cable', '1. Drain the node.', '2. Swap them.'].join('\n'));
+    expect(await html(box)).toBe('<ul><li>The drive</li><li>The cable</li></ul><ol start="1"><li>Drain the node.</li><li>Swap them.</li></ol>');
   });
 
   test('nested', async ({ page, dash }) => {
